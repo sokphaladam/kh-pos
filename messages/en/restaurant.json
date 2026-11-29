@@ -1,1 +1,12 @@
-{}
+{
+  "unserved": {
+    "title": "Some items are not served yet",
+    "descriptionPrint": "These items are still pending or cooking. Check with the kitchen and the customer before printing the receipt.",
+    "descriptionCheckout": "These items are still pending or cooking. Check with the kitchen and the customer before taking payment.",
+    "pending": "{qty} not sent",
+    "cooking": "{qty} cooking",
+    "cancel": "Go back",
+    "confirmPrint": "Print anyway",
+    "confirmCheckout": "Checkout anyway"
+  }
+}

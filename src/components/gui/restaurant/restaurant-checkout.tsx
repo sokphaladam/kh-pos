@@ -23,6 +23,10 @@ import { posPaymentDialog } from "../pos/pos-payment-dialog";
 import { DirectPrint } from "../pos/print/direct-print";
 import { useRestaurant } from "./contexts/restaurant-context";
 import { useRestaurantActions } from "./hooks/use-restaurant-actions";
+import {
+  getUnservedLines,
+  unservedItemsConfirm,
+} from "./components/unserved-items-confirm";
 
 function DrawerCheckout({
   disabledCheckout,
@@ -175,26 +179,10 @@ export function RestaurantCheckout() {
     () => currentTable?.orders?.items || [],
     [currentTable?.orders?.items],
   );
+  // Unserved items no longer block checkout; the cashier is warned instead
+  // (see handleCheckout) so nothing gets charged or missed silently.
   const allowCheckout =
-    currentOrder.length > 0 &&
-    Number(
-      currentOrder.reduce(
-        (a, b) =>
-          a +
-          (b.status?.reduce(
-            (c, d) => c + (d.status === "served" ? d.qty : 0),
-            0,
-          ) || 0),
-        0,
-      ),
-    ) ===
-      Number(
-        currentOrder.reduce(
-          (a, b) => a + (b.status?.reduce((c, d) => c + d.qty, 0) || 0),
-          0,
-        ),
-      ) &&
-    currentTable?.orders?.orderStatus === "DRAFT";
+    currentOrder.length > 0 && currentTable?.orders?.orderStatus === "DRAFT";
 
   const exchangeRate = Number(
     !setting?.isLoading && setting?.data?.result
@@ -253,6 +241,16 @@ export function RestaurantCheckout() {
     if (!currentShift) {
       return toast.error("Please open shift before checkout");
     }
+    const unserved = getUnservedLines(currentOrder);
+    if (
+      unserved.length > 0 &&
+      !(await unservedItemsConfirm.show({
+        lines: unserved,
+        action: "checkout",
+      }))
+    ) {
+      return;
+    }
     setCheckingOut(true);
     const payments = currentTable?.orders?.payments || [];
     const haveSlotNeedTransfer = await getPickingList();
@@ -289,7 +287,7 @@ export function RestaurantCheckout() {
       }
     }
     setCheckingOut(false);
-  }, [currentTable, getPickingList, checkout, total, currentShift]);
+  }, [currentTable, currentOrder, getPickingList, checkout, total, currentShift]);
 
   return (
     <>

@@ -28,6 +28,10 @@ import { RestaurantCheckout } from "./restaurant-checkout";
 import { restaurantDiscountSheet } from "./restaurant-discount-sheet";
 import { transferTable } from "./transfer/transfer-table";
 import { DeleteOrderButton } from "./components/delete-order-button";
+import {
+  getUnservedLines,
+  unservedItemsConfirm,
+} from "./components/unserved-items-confirm";
 import { cn } from "@/lib/utils";
 import { restaurantCustomFoodDelivery } from "./custom-order/restaurant-custom-food-delivery";
 
@@ -283,8 +287,18 @@ export function RestaurantSummary(props: WithLayoutPermissionProps) {
             </div>
             <div>
               <Button
-                onClick={() => {
+                onClick={async () => {
                   if (currentTable?.tables && currentTable.orders?.orderId) {
+                    const unserved = getUnservedLines(currentOrder);
+                    if (
+                      unserved.length > 0 &&
+                      !(await unservedItemsConfirm.show({
+                        lines: unserved,
+                        action: "print",
+                      }))
+                    ) {
+                      return;
+                    }
                     setOrderPrintTime(currentTable.tables).then(() => {
                       setUseSetting(false);
                       setPrintingOrder(
