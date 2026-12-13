@@ -215,27 +215,13 @@ export class PrintToKitchenService {
       .select();
 
     if (items.length > 0) {
-      const setting = await this.tx
-        .table("setting")
-        .where({
-          option: "TYPE_POS",
-          warehouse: this.user.currentWarehouseId,
-        })
-        .first();
-
-      const type_pos_setting = setting
-        ? JSON.parse(setting.value || '{ "system_type": "", enviroment: "" }')
-        : { system_type: "", enviroment: "" };
-
-      await this.tx.table("print_kitchen_log").insert(
+      await this.writePrintLog(
         items.map((item) => ({
-          order_id: item.order_id || "",
-          order_detail_id: item.order_detail_id || "",
-          item_price: item.item_price || "0",
-          printed_at: Formatter.getNowDateTime(),
-          content: JSON.stringify(item.content),
-          printer_info: JSON.stringify(item.printer_info),
-          is_testing: type_pos_setting.enviroment === "testing" ? 1 : 0,
+          order_id: item.order_id,
+          order_detail_id: item.order_detail_id,
+          item_price: item.item_price,
+          content: item.content,
+          printer_info: item.printer_info,
           warehouse_id: item.warehouse_id,
         })),
       );
@@ -245,7 +231,58 @@ export class PrintToKitchenService {
     return true;
   }
 
-  async printOrderToKitchen(orderItemId: string, qty: number, reprint = false) {
+  private async writePrintLog(
+    rows: {
+      order_id?: string | null;
+      order_detail_id?: string | null;
+      item_price?: string | null;
+      content: unknown;
+      printer_info: unknown;
+      warehouse_id?: string | null;
+    }[],
+  ) {
+    const setting = await this.tx
+      .table("setting")
+      .where({
+        option: "TYPE_POS",
+        warehouse: this.user.currentWarehouseId,
+      })
+      .first();
+
+    const type_pos_setting = setting
+      ? JSON.parse(setting.value || '{ "system_type": "", enviroment: "" }')
+      : { system_type: "", enviroment: "" };
+
+    await this.tx.table("print_kitchen_log").insert(
+      rows.map((row) => ({
+        order_id: row.order_id || "",
+        order_detail_id: row.order_detail_id || "",
+        item_price: row.item_price || "0",
+        printed_at: Formatter.getNowDateTime(),
+        content: JSON.stringify(row.content),
+        printer_info: JSON.stringify(row.printer_info),
+        is_testing: type_pos_setting.enviroment === "testing" ? 1 : 0,
+        warehouse_id: row.warehouse_id,
+      })),
+    );
+  }
+
+  /**
+   * Builds the kitchen ticket for one order line and hands it to exactly one
+   * delivery path:
+   * - `directPrint = false` (default): queued in `print_queue` for the print
+   *   server's poller, which prints it and then deletes the row.
+   * - `directPrint = true`: the caller has a live print-socket bridge and will
+   *   push the returned content itself. The ticket is written straight to
+   *   `print_kitchen_log` and never enters `print_queue`, so the poller can't
+   *   print it a second time. `queueId` is null in that case.
+   */
+  async printOrderToKitchen(
+    orderItemId: string,
+    qty: number,
+    reprint = false,
+    directPrint = false,
+  ) {
     const orderItem = await getOrderDetail(orderItemId, this.tx);
     if (!orderItem?.variant_id)
       throw new Error("Order item variant ID not found");
@@ -391,6 +428,20 @@ export class PrintToKitchenService {
           fontFamily: `'Kantumruy Pro', 'Hanuman', 'Courier New', Courier, monospace`,
         },
       });
+    }
+
+    if (directPrint) {
+      await this.writePrintLog([
+        {
+          order_id: orderItem.order_id,
+          order_detail_id: orderItemId,
+          item_price: orderItem.price?.toString() || "0",
+          content: contentToPrint,
+          printer_info: printer,
+          warehouse_id: this.user.currentWarehouseId,
+        },
+      ]);
+      return { queueId: null, content: contentToPrint, printerInfo: printer };
     }
 
     const result = await this.tx.table("print_queue").insert({

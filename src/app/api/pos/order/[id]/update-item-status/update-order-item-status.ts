@@ -5,7 +5,7 @@ import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-const UpdateOrderItemStatusSchema = z
+const UpdateOrderItemStatusItemsSchema = z
   .array(
     z.object({
       orderDetailId: z.string(),
@@ -16,8 +16,22 @@ const UpdateOrderItemStatusSchema = z
   )
   .min(1);
 
+// Either the bare item list (kitchen tickets go to print_queue for the poller)
+// or `{ items, directPrint: true }` when the caller has a live print-socket
+// bridge and will print the returned tickets itself.
+const UpdateOrderItemStatusSchema = z.union([
+  UpdateOrderItemStatusItemsSchema,
+  z.object({
+    items: UpdateOrderItemStatusItemsSchema,
+    directPrint: z.boolean().optional(),
+  }),
+]);
+
 export type UpdateOrderItemStatusSchemaAPIInput = z.infer<
   typeof UpdateOrderItemStatusSchema
+>;
+export type UpdateOrderItemStatusItemsInput = z.infer<
+  typeof UpdateOrderItemStatusItemsSchema
 >;
 
 const idSchema = z.object({
@@ -25,10 +39,11 @@ const idSchema = z.object({
 });
 
 export type UpdateOrderItemStatusResponse = ResponseType<boolean> & {
-  // "pending" -> "cooking" transitions push straight to this device's
-  // print-socket bridge instead of waiting on the print_queue poller - see
-  // pushKitchenTicketsDirectToPrinter. Empty when nothing transitioned to
-  // cooking (e.g. a "served" update) or no printer matched the item.
+  // Tickets for "pending" -> "cooking" transitions. With `directPrint` they
+  // have a null id and the caller prints them over its print-socket bridge
+  // (see pushKitchenTicketsDirectToPrinter); otherwise they are already in
+  // print_queue for the poller. Empty when nothing transitioned to cooking
+  // (e.g. a "served" update) or no printer matched the item.
   kitchenPrintItems?: KitchenPrintItem[];
 };
 
@@ -47,7 +62,9 @@ export const updateOrderItemStatusAPI = withAuthApi<
     throw new Error("Order already checkout");
   }
 
-  const input = UpdateOrderItemStatusSchema.parse(body);
+  const parsed = UpdateOrderItemStatusSchema.parse(body);
+  const input = Array.isArray(parsed) ? parsed : parsed.items;
+  const directPrint = !Array.isArray(parsed) && !!parsed.directPrint;
 
   const update = new OrderStatusService(db, userAuth.admin!);
   const kitchenPrintItems: KitchenPrintItem[] = [];
@@ -56,7 +73,8 @@ export const updateOrderItemStatusAPI = withAuthApi<
       item.orderDetailId,
       item.qty,
       item.fromStatus,
-      item.toStatus
+      item.toStatus,
+      directPrint
     );
     if (printed) kitchenPrintItems.push(printed);
   }

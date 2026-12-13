@@ -1,4 +1,4 @@
-import { UpdateOrderItemStatusSchemaAPIInput } from "@/app/api/pos/order/[id]/update-item-status/update-order-item-status";
+import type { UpdateOrderItemStatusItemsInput } from "@/app/api/pos/order/[id]/update-item-status/update-order-item-status";
 import {
   requestAutoInvoiceNumber,
   requestDeleteOrder,
@@ -30,7 +30,7 @@ import { Printing } from "@/classes/cinema/printing";
 import { KitchenPrintItem } from "@/classes/order-status";
 import { useAuthentication } from "contexts/authentication-context";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { PaymentProps } from "../../pos/types/post-types";
 import { RestaurantaAction } from "../class/restaurant";
@@ -41,17 +41,21 @@ import {
 } from "../contexts/restaurant-context";
 import { Customer } from "@/classes/customer";
 
-// Best-effort speed-up for kitchen tickets: push each freshly-queued ticket
-// straight to this device's configured print-socket bridge instead of
-// waiting on the print_queue poller. print_queue is left completely
-// untouched here - if the bridge isn't reachable (or this device never
-// configured a print-socket URL), the row simply stays queued and the
-// poller prints it exactly as it does today.
+// Kitchen tickets go to the printer by exactly one path:
+// - this device's print-socket bridge is connected -> the request is sent with
+//   `directPrint: true`, the server skips print_queue and returns the tickets
+//   with a null id, and they are pushed here;
+// - otherwise the server queues them in print_queue and the print server's
+//   poller prints them.
+// Pushing a ticket that is also in print_queue made it print twice whenever
+// the poller picked the row up before it was removed, so tickets that have a
+// queue id are never pushed here.
 export function pushKitchenTicketsDirectToPrinter(
   items: KitchenPrintItem[] | undefined,
 ) {
   if (!items?.length) return;
   for (const item of items) {
+    if (item.id !== null && item.id !== undefined) continue;
     try {
       new Printing().send(
         JSON.stringify({
@@ -66,11 +70,9 @@ export function pushKitchenTicketsDirectToPrinter(
             typeof crypto !== "undefined" && crypto.randomUUID
               ? crypto.randomUUID()
               : String(Date.now()),
-          queueId: item.id,
         }),
       );
     } catch (err) {
-      // Fall through to the print_queue poller for this item.
       console.error("Failed to push kitchen ticket over the print-socket:", err);
     }
   }
@@ -142,6 +144,12 @@ export function useRestaurantActions() {
     useMutationForceUpdateQtyByStatus(current?.orders?.orderId || "");
 
   const { trigger: triggerDeleteTable } = useMutationDeleteTable();
+
+  // Connect to this device's print-socket bridge early, so "send to kitchen"
+  // can print directly (see pushKitchenTicketsDirectToPrinter).
+  useEffect(() => {
+    Printing.warmUp();
+  }, []);
 
   const selectTable = useCallback(
     async (table: table_restaurant_tables) => {
@@ -628,7 +636,7 @@ export function useRestaurantActions() {
       )?.orders;
 
       if (currentOrder) {
-        const dataToUpdate: UpdateOrderItemStatusSchemaAPIInput = [];
+        const dataToUpdate: UpdateOrderItemStatusItemsInput = [];
         for (const item of currentOrder.items) {
           const havePending = item.status
             ?.filter((f) => f.qty > 0 && f.status === "pending")
@@ -642,7 +650,10 @@ export function useRestaurantActions() {
             });
           }
         }
-        const res = await triggerUpdateOrderItemStatus(dataToUpdate);
+        const res = await triggerUpdateOrderItemStatus({
+          items: dataToUpdate,
+          directPrint: Printing.isReady(),
+        });
         if (res.success) {
           for (const item of currentOrder.items) {
             const havePending = item.status
@@ -680,7 +691,7 @@ export function useRestaurantActions() {
         (f) => f.tables?.id === table.id,
       )?.orders;
       if (currentOrder) {
-        const dataToUpdate: UpdateOrderItemStatusSchemaAPIInput = [];
+        const dataToUpdate: UpdateOrderItemStatusItemsInput = [];
         for (const item of currentOrder.items) {
           const haveCooking = item.status
             ?.filter((f) => f.qty > 0 && f.status === "cooking")

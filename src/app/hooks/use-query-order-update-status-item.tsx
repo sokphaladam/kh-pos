@@ -23,7 +23,13 @@ export function useMutationUpdateOrderItemStatusAPI(orderId: string) {
 
 export function useMutationPrintToKitchen() {
   return useGenericMutation<
-    { orderDetailId: string; qty: number; reprint?: boolean; testing?: boolean },
+    {
+      orderDetailId: string;
+      qty: number;
+      reprint?: boolean;
+      testing?: boolean;
+      directPrint?: boolean;
+    },
     PrintToKitchenResponse
   >("POST", `/api/print-queue`);
 }

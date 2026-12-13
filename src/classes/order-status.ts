@@ -11,11 +11,12 @@ import {
 } from "./order";
 import { PrintToKitchenService } from "./print-to-kitchen";
 
-// Same "push straight to this device's print-socket instead of waiting for
-// the print_queue poller" ticket shape used by the /api/print-queue route -
-// see PrintToKitchenResponse there.
+// A kitchen ticket returned to the client. `id` is the print_queue row id when
+// the ticket was queued for the print server's poller, or null when the client
+// asked to print it itself over its print-socket bridge (`directPrint`); only
+// those null-id tickets may be pushed directly, otherwise both paths print it.
 export interface KitchenPrintItem {
-  id: number | string;
+  id: number | string | null;
   content: unknown;
   printer_info: unknown;
 }
@@ -52,6 +53,7 @@ export class OrderStatusService {
     qty: number,
     fromStatus: "pending" | "cooking",
     toStatus: "cooking" | "served",
+    directPrint = false,
   ) {
     if (fromStatus === toStatus)
       throw new Error("Cannot change to the same status");
@@ -105,6 +107,8 @@ export class OrderStatusService {
         const printed = await printKitchenService.printOrderToKitchen(
           orderDetailId,
           qty,
+          false,
+          directPrint,
         );
         if (printed) {
           return {

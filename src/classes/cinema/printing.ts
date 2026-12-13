@@ -14,7 +14,8 @@ export interface PrintSocketTestResult {
 
 export class Printing {
   static connection: WebSocket | null = null;
-  static queue: string | null = null;
+  /** messages sent while the socket was (re)connecting, flushed on open */
+  static queue: string[] = [];
   /** last connection-level problem, surfaced by the settings screen */
   static lastError: string | null = null;
 
@@ -134,6 +135,25 @@ export class Printing {
     });
   }
 
+  /**
+   * True when this device's print-socket bridge is connected right now. Kitchen
+   * tickets are only printed directly (instead of via print_queue) when this is
+   * true, so a ticket is never handed to both paths.
+   */
+  static isReady(): boolean {
+    return (
+      Printing.connection !== null &&
+      Printing.connection.readyState === WebSocket.OPEN
+    );
+  }
+
+  /** Open the shared connection ahead of time so {@link isReady} can be true. */
+  static warmUp() {
+    if (typeof window === "undefined") return;
+    // the constructor opens the shared connection when there is none
+    new Printing();
+  }
+
   constructor() {
     if (Printing.connection === null) {
       Printing.connection = this.createWebSocket();
@@ -144,7 +164,7 @@ export class Printing {
     console.log(message, Printing.connection);
 
     if (Printing.connection === null) {
-      Printing.queue = message;
+      Printing.queue.push(message);
       Printing.connection = this.createWebSocket();
       return;
     }
@@ -152,7 +172,7 @@ export class Printing {
     if (Printing.connection.readyState === Printing.connection.OPEN) {
       Printing.connection.send(message);
     } else {
-      Printing.queue = message;
+      Printing.queue.push(message);
     }
   }
 
@@ -182,10 +202,9 @@ export class Printing {
 
     ws.onopen = () => {
       Printing.lastError = null;
-      if (Printing.queue !== null) {
-        ws.send(Printing.queue);
-        Printing.queue = null;
-      }
+      const pending = Printing.queue;
+      Printing.queue = [];
+      for (const message of pending) ws.send(message);
     };
 
     return ws;

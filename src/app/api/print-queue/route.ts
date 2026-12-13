@@ -24,15 +24,20 @@ export const GET = withAuthApi<
 });
 
 export type PrintToKitchenResponse = ResponseType<unknown> & {
-  // Same "push straight to this device's print-socket instead of waiting
-  // for the poller" ticket as UpdateOrderItemStatusResponse - see that type
-  // for details. Empty on the `testing` path (no single item to push).
+  // Same ticket shape as UpdateOrderItemStatusResponse - see that type for
+  // details. Empty on the `testing` path (no single item to push).
   kitchenPrintItems?: KitchenPrintItem[];
 };
 
 export const POST = withAuthApi<
   unknown,
-  { orderDetailId: string; qty: number; reprint?: boolean; testing?: boolean },
+  {
+    orderDetailId: string;
+    qty: number;
+    reprint?: boolean;
+    testing?: boolean;
+    directPrint?: boolean;
+  },
   PrintToKitchenResponse
 >(async ({ db, userAuth, body }) => {
   const printToKitchenService = new PrintToKitchenService(db, userAuth.admin!);
@@ -46,6 +51,7 @@ export const POST = withAuthApi<
     body?.orderDetailId || "",
     body?.qty || 0,
     body?.reprint || false,
+    body?.directPrint || false,
   );
 
   const kitchenPrintItems: KitchenPrintItem[] = printed

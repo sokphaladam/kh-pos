@@ -9,6 +9,7 @@ import {
   useRestaurantActions,
 } from "../hooks/use-restaurant-actions";
 import { useMutationPrintToKitchen } from "@/app/hooks/use-query-order-update-status-item";
+import { Printing } from "@/classes/cinema/printing";
 import { toast } from "sonner";
 import { useCommonDialog } from "@/components/common-dialog";
 import { useState } from "react";
@@ -81,6 +82,7 @@ export function RestaurantItemMenu({
       orderDetailId: item.orderDetailId,
       qty: Number(resendQty),
       reprint: true,
+      directPrint: Printing.isReady(),
     })
       .then((res) => {
         if (res.success) {
