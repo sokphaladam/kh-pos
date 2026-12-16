@@ -18,6 +18,7 @@ export type Resource =
   | "stock-counting"
   | "slot"
   | "discount"
+  | "customer"
   | "payment"
   | "pricing-template"
   | "composition"
@@ -74,6 +75,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Resource, Action[]> = {
   "stock-counting": actions,
   slot: actions,
   discount: actions,
+  customer: actions,
   payment: actions,
   "pricing-template": actions,
   composition: actions,

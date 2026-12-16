@@ -67,6 +67,9 @@ function sourceOf(
   if (d.discountId === "manual" || d.isManualDiscount) {
     return { key: "manual", kind: "manual", label: "Manual discount" };
   }
+  if (d.discountId === "customer") {
+    return { key: "customer", kind: "order", label: d.name || "Member discount" };
+  }
   if (d.discountId === "order") {
     return { key: "order", kind: "order", label: d.name || "Order discount" };
   }

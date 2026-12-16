@@ -292,6 +292,25 @@ export function allocateDiscount(
 }
 
 /**
+ * A member customer's default discount: `percent` (clamped 0–100) of the
+ * order's remaining total, floored to cents, split across lines by their
+ * remaining amount. Returns one share per line.
+ */
+export function computeCustomerDiscountShares(
+  lineAmounts: number[],
+  percent: number,
+): number[] {
+  const pct = Math.min(100, Math.max(0, Number(percent) || 0));
+  const baseCents = Math.round(
+    lineAmounts.reduce((a, b) => a + Math.max(0, b), 0) * 100,
+  );
+  const amount = Math.floor((baseCents * pct) / 100) / 100;
+  return amount > 0
+    ? allocateDiscount(amount, lineAmounts)
+    : lineAmounts.map(() => 0);
+}
+
+/**
  * Read the effective `ORDER_DISCOUNT_RULES` for a warehouse (branch override
  * wins over the global row). Mirrors the inline setting reads in order.ts.
  */

@@ -10,7 +10,7 @@ export const deleteCustomerId = withAuthApi<
 >(async ({ db, params }) => {
   const customerService = new CustomerService(db);
 
-  const res = customerService.deleteCustomer(params?.id || "");
+  const res = await customerService.deleteCustomer(params?.id || "");
 
   return NextResponse.json(
     { success: true, result: res, error: "" },

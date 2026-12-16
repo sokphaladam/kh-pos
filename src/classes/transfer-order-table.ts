@@ -18,7 +18,7 @@ import {
 } from "./order";
 import {
   getDiscountLogByOrderDetailId,
-  ORDER_LEVEL_DISCOUNT_ID,
+  isOrderWideDiscountId,
 } from "./order-discount";
 import { getAppliedModifiers, OrderModifierService } from "./order-modifier";
 import { OrderStatusService } from "./order-status";
@@ -170,7 +170,7 @@ async function getItemDiscountTotal(
 ): Promise<number> {
   const rows = await getDiscountLogByOrderDetailId(orderDetailId, trx);
   return rows
-    .filter((d) => d.discount_id !== ORDER_LEVEL_DISCOUNT_ID)
+    .filter((d) => !isOrderWideDiscountId(d.discount_id))
     .reduce((sum, d) => sum + Number(d.discount_amount || 0), 0);
 }
 

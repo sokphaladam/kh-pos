@@ -403,7 +403,10 @@ export const restaurantCustomFoodDelivery = createSheet<Props, unknown>(
                   customerId:
                     servedType === "food_delivery"
                       ? selectedCustomer?.id || ""
-                      : state.posInfo?.posCustomerId || "",
+                      : // keep an attached member customer (and their discount)
+                        currentTable?.orders?.customerLoader?.type === "general"
+                        ? currentTable.orders.customerLoader.id
+                        : state.posInfo?.posCustomerId || "",
                   type: servedType,
                 };
                 triggerUpdateCustomerIdInCustomerOrder(input).then((res) => {
@@ -412,7 +415,12 @@ export const restaurantCustomFoodDelivery = createSheet<Props, unknown>(
                       currentTable.tables,
                       input.code,
                       servedType,
-                      selectedCustomer || undefined,
+                      servedType === "food_delivery"
+                        ? selectedCustomer || undefined
+                        : currentTable?.orders?.customerLoader?.type ===
+                            "general"
+                          ? currentTable.orders.customerLoader
+                          : undefined,
                     );
                     onRefetch?.();
                     close(true);

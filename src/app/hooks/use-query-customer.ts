@@ -85,3 +85,11 @@ export function useMutationDeleteCustomerId(id: string) {
     `/api/auth/customer/${id}`,
   );
 }
+
+/** Attach a member customer to an order (null = back to walk-in). */
+export function useMutationSetOrderMember(orderId: string) {
+  return useGenericMutation<
+    { customerId: string | null; orderDetailIds?: string[] },
+    ResponseType<unknown>
+  >("PUT", `/api/pos/order/${orderId}/member`);
+}

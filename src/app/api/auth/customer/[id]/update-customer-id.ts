@@ -11,15 +11,33 @@ export const updateCustomerId = withAuthApi<
 >(async ({ db, params, body, userAuth }) => {
   const data = schemaCustomer.parse(body);
   const customerService = new CustomerService(db);
+  const warehouseId = userAuth.admin?.currentWarehouseId || "";
+
+  let phone = data.phone.trim();
+  if ((data.type || "general") === "general") {
+    const resolved = await customerService.resolveMemberPhone(
+      phone,
+      warehouseId,
+      params?.id,
+    );
+    if (resolved.error) {
+      return NextResponse.json(
+        { success: false, result: null, error: resolved.error },
+        { status: 400 },
+      );
+    }
+    phone = resolved.phone;
+  }
 
   const result = await customerService.updateCustomer(params?.id || "", {
     customerName: data.customerName,
-    phoneNumber: data.phone,
+    phoneNumber: phone,
     address: data.address || "",
-    warehouseId: userAuth.admin?.currentWarehouseId || "",
+    warehouseId,
     createdBy: userAuth.admin?.id || "",
     type: data.type || "general",
     extraPrice: data.extraPrice || 0,
+    discountPercent: data.discountPercent,
   });
 
   return NextResponse.json(

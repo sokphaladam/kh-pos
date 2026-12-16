@@ -24,6 +24,7 @@ const MENU_ROUTES_CONFIG: MenuRoute[] = [
   { path: "/admin/product", resource: "product" },
   { path: "/admin/category", resource: "category" },
   { path: "/admin/discount", resource: "discount" },
+  { path: "/admin/customer", resource: "customer" },
   { path: "/admin/modifier", resource: "modifier" },
   { path: "/admin/production", resource: "production" },
   { path: "/admin/warehouse", resource: "warehouse" },

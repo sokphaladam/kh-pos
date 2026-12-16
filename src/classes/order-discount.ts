@@ -10,6 +10,7 @@ import { computeVariantDiscount } from "@/lib/variant-discount";
 import {
   OrderDiscountRules,
   allocateDiscount,
+  computeCustomerDiscountShares,
   computeOrderLevelDiscount,
   resolveVariantUnitCapByLine,
   variantMaxQtyFromRules,
@@ -37,6 +38,16 @@ import { applyModifierToOrderItem } from "./order-modifier";
 /** Sentinel `discount_log.discount_id` for the auto order-level discount. */
 export const ORDER_LEVEL_DISCOUNT_ID = "order";
 const ORDER_LEVEL_DISCOUNT_TITLE = "Order discount";
+/**
+ * Sentinel `discount_log.discount_id` for the order's member customer default
+ * discount (`customer.discount_percent`), taken after the order-level slice.
+ */
+export const CUSTOMER_DISCOUNT_ID = "customer";
+
+/** Order-wide slices owned by recalculateOrderLevelDiscount, not per line. */
+export function isOrderWideDiscountId(id: string | null | undefined) {
+  return id === ORDER_LEVEL_DISCOUNT_ID || id === CUSTOMER_DISCOUNT_ID;
+}
 
 export class OrderDiscountService {
   constructor(protected tx: Knex) {}
@@ -371,7 +382,7 @@ export async function applyDiscountToOrderItem(
       // then writes the allocated slice onto discount_amount / total_amount.
       // Skip it here so this per-line pass always yields the line net *before*
       // the order-level slice.
-      if (discount.discount_id === ORDER_LEVEL_DISCOUNT_ID) {
+      if (isOrderWideDiscountId(discount.discount_id)) {
         continue;
       }
 
@@ -500,7 +511,7 @@ export async function recalculateOrderLevelDiscount(
   const orderRow = await trx
     .table("customer_order")
     .where({ order_id: orderId })
-    .first("warehouse_id", "table_number");
+    .first("warehouse_id", "table_number", "customer_id");
   if (warehouseId === undefined) {
     warehouseId = (orderRow?.warehouse_id as string | null) ?? null;
   }
@@ -517,9 +528,11 @@ export async function recalculateOrderLevelDiscount(
       "order_detail_id",
       lines.map((l) => l.order_detail_id!),
     )
-    .where("discount_id", ORDER_LEVEL_DISCOUNT_ID);
+    .whereIn("discount_id", [ORDER_LEVEL_DISCOUNT_ID, CUSTOMER_DISCOUNT_ID]);
   const existingByLine = new Map(
-    existingOrderLogs.map((l) => [l.order_detail_id!, l] as const),
+    existingOrderLogs.map(
+      (l) => [`${l.discount_id}:${l.order_detail_id}`, l] as const,
+    ),
   );
 
   // Per-line unit cap for the variant menu discount. For countBy PRODUCT /
@@ -658,32 +671,48 @@ export async function recalculateOrderLevelDiscount(
       ? allocateDiscount(orderDiscount.amount, netBeforeOrder)
       : lines.map(() => 0);
 
+  // Member customer default discount: a % of what is left after the
+  // order-level slice, split across lines the same way.
+  const customer = orderRow?.customer_id
+    ? await trx
+        .table("customer")
+        .where({ id: orderRow.customer_id })
+        .first("customer_name", "discount_percent")
+    : null;
+  const customerPercent = Math.min(
+    100,
+    Math.max(0, Number(customer?.discount_percent || 0)),
+  );
+  const afterOrder = netBeforeOrder.map((n, i) =>
+    Math.max(0, n - (shares[i] ?? 0)),
+  );
+  // Only lines the cashier opted in (customer_discount = 1) share it.
+  const customerShares = computeCustomerDiscountShares(
+    afterOrder.map((n, i) => (Number(lines[i].customer_discount) ? n : 0)),
+    customerPercent,
+  );
+
   const now = Formatter.getNowDateTime();
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const share = shares[i] ?? 0;
-    const existing = existingByLine.get(line.order_detail_id!);
-
-    if (share > 0 && orderDiscount) {
-      const row = {
-        discount_amount: String(share),
-        discount_title: ORDER_LEVEL_DISCOUNT_TITLE,
-        discount_type: orderDiscount.discountType,
-        value: String(orderDiscount.value),
-        is_manual_discount: 0,
-      };
+  const writeSlice = async (
+    orderDetailId: string,
+    discountId: string,
+    share: number,
+    row: Partial<table_discount_log>,
+  ) => {
+    const existing = existingByLine.get(`${discountId}:${orderDetailId}`);
+    if (share > 0) {
+      const data = { ...row, discount_amount: String(share), is_manual_discount: 0 };
       if (existing) {
         await trx
           .table<table_discount_log>("discount_log")
           .where("id", existing.id)
-          .update(row);
+          .update(data);
       } else {
         await trx.table<table_discount_log>("discount_log").insert({
-          ...row,
+          ...data,
           id: generateId(),
-          order_detail_id: line.order_detail_id!,
-          discount_id: ORDER_LEVEL_DISCOUNT_ID,
+          order_detail_id: orderDetailId,
+          discount_id: discountId,
           created_at: now,
           created_by: createdBy,
         });
@@ -694,12 +723,34 @@ export async function recalculateOrderLevelDiscount(
         .where("id", existing.id)
         .delete();
     }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const share = orderDiscount ? (shares[i] ?? 0) : 0;
+    const customerShare = customerShares[i] ?? 0;
+
+    await writeSlice(line.order_detail_id!, ORDER_LEVEL_DISCOUNT_ID, share, {
+      discount_title: ORDER_LEVEL_DISCOUNT_TITLE,
+      discount_type: orderDiscount?.discountType,
+      value: String(orderDiscount?.value ?? 0),
+    });
+    await writeSlice(
+      line.order_detail_id!,
+      CUSTOMER_DISCOUNT_ID,
+      customerShare,
+      {
+        discount_title: `Member: ${customer?.customer_name ?? ""}`.trim(),
+        discount_type: "PERCENTAGE",
+        value: String(customerPercent),
+      },
+    );
 
     await updateOrderDetail(
       line.order_detail_id!,
       {
-        discount_amount: String(lineDiscountOnly[i] + share),
-        total_amount: String(Math.max(0, netBeforeOrder[i] - share)),
+        discount_amount: String(lineDiscountOnly[i] + share + customerShare),
+        total_amount: String(Math.max(0, afterOrder[i] - customerShare)),
         modifer_amount: line.modifer_amount,
       },
       trx,

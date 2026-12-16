@@ -27,6 +27,7 @@ import {
   Trash2,
   Users,
   UsersRound,
+  Contact,
   Warehouse,
 } from "lucide-react";
 import { useRestaurant } from "../gui/restaurant/contexts/restaurant-context";
@@ -270,6 +271,12 @@ export function useMenuItems() {
         title: t("findingAndTransfer"),
         icon: PackageSearch,
         url: "/admin/a/transfer",
+        subitems: [],
+      },
+      {
+        title: t("customers"),
+        icon: Contact,
+        url: "/admin/customer",
         subitems: [],
       },
       {

@@ -33,6 +33,7 @@ import {
   unservedItemsConfirm,
 } from "./components/unserved-items-confirm";
 import { cn } from "@/lib/utils";
+import { RestaurantMemberBar } from "./custom-order/restaurant-member-customer";
 import { restaurantCustomFoodDelivery } from "./custom-order/restaurant-custom-food-delivery";
 
 export function RestaurantSummary(props: WithLayoutPermissionProps) {
@@ -258,6 +259,7 @@ export function RestaurantSummary(props: WithLayoutPermissionProps) {
                 </div>
               </div>
             </div>
+            <RestaurantMemberBar table={currentTable} />
           </div>
 
           {currentOrder.length === 0 ? (

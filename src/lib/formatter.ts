@@ -1,6 +1,32 @@
 import moment from "moment-timezone";
 
 export class Formatter {
+  /**
+   * Canonical phone for storage: Cambodian local digits with a leading 0
+   * ("0969372348"). Accepts 0969372348, 969372348, 855969372348,
+   * +855 96 937 2348, (855)969372348. "" when there are no digits.
+   */
+  static normalizePhone(input: string | null | undefined): string {
+    let digits = String(input ?? "").replace(/\D/g, "");
+    // Country code only when the number is long enough to carry it, so a local
+    // "085 5xx xxx" keeps its 855.
+    if (digits.startsWith("855") && digits.length >= 11) digits = digits.slice(3);
+    digits = digits.replace(/^0+/, "");
+    return digits ? "0" + digits : "";
+  }
+
+  /** 0 + 8 or 9 digits after normalizing. */
+  static isValidPhone(input: string | null | undefined): boolean {
+    return /^0\d{8,9}$/.test(Formatter.normalizePhone(input));
+  }
+
+  /** Display form "096 937 2348" / "012 345 678"; unknown input is returned as is. */
+  static formatPhone(input: string | null | undefined): string {
+    const n = Formatter.normalizePhone(input);
+    if (!/^0\d{8,9}$/.test(n)) return String(input ?? "");
+    return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
+  }
+
   static trimPhoneNumber(str: string): string {
     let phone = str.trim();
 

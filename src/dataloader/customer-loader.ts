@@ -28,6 +28,7 @@ export function createCustomerLoader(db: Knex) {
         createdBy: row.created_by ? userLoader.load(row.created_by) : null,
         type: row.customer_type || "general",
         extraPrice: row.extra_price,
+        discountPercent: Number(row.discount_percent || 0),
         warehouse: row.pos_warehouse_id
           ? warehouseLoader.load(row.pos_warehouse_id)
           : null,

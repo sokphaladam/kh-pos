@@ -14,6 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, User } from "lucide-react";
 import { useDebouncedValue } from "./use-debounce";
 import { Order } from "@/classes/order";
+import { Formatter } from "@/lib/formatter";
+import { toast } from "sonner";
 
 interface CustomerPickerProps {
   value?: Customer;
@@ -135,11 +137,20 @@ export function CustomerPicker({
     if (!search.trim()) return;
 
     try {
+      // A phone-looking search is saved in the system phone format; anything
+      // else is saved as a name only.
+      const phone = Formatter.isValidPhone(search)
+        ? Formatter.normalizePhone(search)
+        : "";
       const result = await createCustomerMutation.trigger({
         customerName: search.trim(),
-        phone: search.trim(),
+        phone,
         address: "",
       });
+      if (!result.success) {
+        toast.error(result.error || "Could not create the customer");
+        return;
+      }
 
       // Auto-select the newly created customer
       if (result.success) {
@@ -149,7 +160,7 @@ export function CustomerPicker({
         const newCustomer: Customer = {
           id: result.result as string, // Assuming the API returns the new customer ID
           customerName: search.trim(),
-          phone: search.trim(),
+          phone,
           address: "",
           createdAt: new Date().toISOString(),
           createdBy: null,
@@ -191,7 +202,7 @@ export function CustomerPicker({
               </span>
               {item.customerName && (
                 <span className="text-xs text-muted-foreground">
-                  {item.phone}
+                  {Formatter.formatPhone(item.phone)}
                 </span>
               )}
             </div>

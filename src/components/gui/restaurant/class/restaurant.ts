@@ -167,7 +167,8 @@ export class RestaurantaAction {
         const amt = Math.min(vd?.lineDiscountAmount ?? 0, running);
         resolvedAmounts.set(d.id, amt);
         running -= amt;
-      } else if (d.discountId === "order") {
+      } else if (d.discountId === "order" || d.discountId === "customer") {
+        // Order-wide slices (threshold + member customer) are resolved by the server.
         const amt = Math.min(Number(d.amount || 0), running);
         resolvedAmounts.set(d.id, amt);
         running -= amt;
@@ -178,6 +179,7 @@ export class RestaurantaAction {
       (d) =>
         d.discountId !== "variant" &&
         d.discountId !== "order" &&
+        d.discountId !== "customer" &&
         !isPromotionDiscountId(d.discountId),
     );
     const { stackDiscount, finalPrice } = applyStackDiscount(running, stackables);

@@ -1,4 +1,6 @@
 import { recalculateCustomerOrder } from "@/classes/order";
+import { recalculateOrderLevelDiscount } from "@/classes/order-discount";
+import { getOrderDiscountRules } from "@/lib/order-discount-rules";
 import withAuthApi from "@/lib/server-functions/with-auth-api";
 import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -26,7 +28,7 @@ export const PUT = withAuthApi<
     type: "dine_in" | "take_away" | "food_delivery";
   },
   ResponseType<unknown>
->(async ({ db, body, params }) => {
+>(async ({ db, body, params, userAuth }) => {
   await db.transaction(async (tx) => {
     const order = await tx
       .table("customer_order")
@@ -109,6 +111,22 @@ export const PUT = withAuthApi<
           tx,
         );
       }
+    }
+
+    // Member discount follows the customer: re-price the order-wide slices.
+    if (prevCustomerId !== customer.id) {
+      // Line opt-ins belonged to the previous member; this route doesn't pick lines.
+      await tx
+        .table("customer_order_detail")
+        .where({ order_id: params?.id || "" })
+        .update({ customer_discount: 0 });
+      await recalculateOrderLevelDiscount(
+        params?.id || "",
+        tx,
+        await getOrderDiscountRules(tx, order?.warehouse_id),
+        userAuth.admin?.id ?? null,
+        order?.warehouse_id,
+      );
     }
   });
 
