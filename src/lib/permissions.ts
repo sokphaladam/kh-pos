@@ -42,6 +42,7 @@ export type Resource =
   | "stock-dashboard"
   | "reorder"
   | "menu-analysis"
+  | "zero-sale"
   | "end-of-day"
   | "cinema-showtime-sale"
   | "sale-item-report"
@@ -96,6 +97,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Resource, Action[]> = {
   "stock-dashboard": actions,
   reorder: actions,
   "menu-analysis": actions,
+  "zero-sale": actions,
   "end-of-day": actions,
   "cinema-showtime-sale": actions,
   "sale-item-report": actions,

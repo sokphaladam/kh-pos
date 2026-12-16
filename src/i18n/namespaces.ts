@@ -26,6 +26,7 @@ export const namespaces = [
   "stockDashboard",
   "reorder",
   "menuAnalysis",
+  "zeroSale",
   "shift",
   "returnOrder",
   "backlog",

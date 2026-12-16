@@ -44,6 +44,7 @@ const MENU_ROUTES_CONFIG: MenuRoute[] = [
   { path: "/admin/reports/stock-variance", resource: "stock-variance" },
   { path: "/admin/reports/stock-dashboard", resource: "stock-dashboard" },
   { path: "/admin/reports/menu-analysis", resource: "menu-analysis" },
+  { path: "/admin/reports/zero-sale", resource: "zero-sale" },
   { path: "/admin/setting", resource: "setting" },
   { path: "/admin/users", resource: "users" },
   { path: "/admin/setting/payment", resource: "payment" },

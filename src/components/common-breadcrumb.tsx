@@ -52,6 +52,7 @@ const segmentToNavKey: Record<string, string> = {
   "stock-dashboard": "stockDashboard",
   reorder: "reorder",
   "menu-analysis": "menuAnalysis",
+  "zero-sale": "zeroSaleReport",
   "cinema-showtime-sale": "showtimeSaleReport",
   setting: "setting",
   payment: "paymentMethod",

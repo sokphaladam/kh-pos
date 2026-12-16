@@ -1,0 +1,43 @@
+{
+  "title": "Zero Sale Products",
+  "description": "Products on sale in this branch that sold nothing in the selected period. Use it to spot slow movers, free up stock and clean up the menu.",
+  "loading": "Loading zero sale products",
+  "export": "Export",
+  "search": "Search product or category",
+  "summary": {
+    "zeroSale": "Zero sale products",
+    "ofActive": "{pct} of {total} products on sale",
+    "neverSold": "Never sold",
+    "neverSoldHint": "No sale recorded in this branch",
+    "stockQty": "Units in stock",
+    "stockQtyHint": "On hand for zero sale products",
+    "stockValue": "Stock value",
+    "stockValueHint": "At purchase cost, not moving"
+  },
+  "view": {
+    "all": "All",
+    "neverSold": "Never sold",
+    "inStock": "Has stock"
+  },
+  "table": {
+    "item": "Product",
+    "category": "Category",
+    "noCategory": "Uncategorised",
+    "price": "Price",
+    "stock": "In stock",
+    "stockValue": "Stock value",
+    "lastSold": "Last sold",
+    "daysAgo": "{days, plural, =0 {Same day} =1 {1 day before period end} other {# days before period end}}",
+    "never": "Never sold",
+    "added": "Added",
+    "total": "Total ({count, plural, =1 {1 product} other {# products}})",
+    "new": "New"
+  },
+  "rules": "Counts completed orders paid in the period. Sorted by stock value, then by longest unsold.",
+  "newHint": "New = added during this period, so it has had less time to sell.",
+  "noMatch": "No products match your search or filter.",
+  "empty": {
+    "title": "Every product sold at least once",
+    "description": "Nothing on sale went unsold in this period. Try a shorter period or another category."
+  }
+}

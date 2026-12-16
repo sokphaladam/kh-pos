@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   PackageSearch,
+  PackageX,
   Puzzle,
   Receipt,
   Scale,
@@ -398,6 +399,12 @@ export function useMenuItems() {
         title: t("stockVariance"),
         icon: Scale,
         url: "/admin/reports/stock-variance",
+        subitems: [],
+      },
+      {
+        title: t("zeroSaleReport"),
+        icon: PackageX,
+        url: "/admin/reports/zero-sale",
         subitems: [],
       },
       ...(type_pos === "CINEMA"
