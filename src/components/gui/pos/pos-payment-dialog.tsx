@@ -95,7 +95,15 @@ export const posPaymentDialog = createDialog<
       0,
     );
 
-    const returnToCustomer = customerReceived - (totalOrder || 0);
+    // In USD mode the KHR due is rounded up to ៛100, so an overpayment that
+    // only covers that rounding gap is not change.
+    const settled =
+      currencyCode === "USD"
+        ? Formatter.settleChange(customerReceived, totalOrder || 0, exchangeRate)
+        : null;
+    const returnToCustomer = settled
+      ? settled.usd
+      : customerReceived - (totalOrder || 0);
 
     const remainingBalance = Math.max(0, (totalOrder || 0) - customerReceived);
 
@@ -182,9 +190,7 @@ export const posPaymentDialog = createDialog<
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {currencyCode === "USD"
-                      ? Formatter.formatCurrencyKH(
-                          returnToCustomer * exchangeRate,
-                        )
+                      ? Formatter.formatCurrencyKH(settled?.khr || 0)
                       : `$${(returnToCustomer / exchangeRate).toFixed(2)}`}
                   </div>
                 </div>
@@ -308,7 +314,10 @@ export const posPaymentDialog = createDialog<
                             ≈{" "}
                             {currencyCode === "USD"
                               ? Formatter.formatCurrencyKH(
-                                  Number(payment.amount) * exchangeRate,
+                                  Formatter.toKHR(
+                                    Number(payment.amount),
+                                    exchangeRate,
+                                  ),
                                 )
                               : `$${(
                                   Number(payment.amount) / exchangeRate

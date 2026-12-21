@@ -136,7 +136,7 @@ function DrawerCheckout({
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {Formatter.formatCurrencyKH(
-                      totalAfterDiscount * (exchangeRate || 0),
+                      Formatter.toKHR(totalAfterDiscount, exchangeRate || 0),
                     )}
                   </div>
                 </div>
@@ -308,9 +308,7 @@ export function RestaurantCheckout() {
           tax={tax}
           total={total}
           totalDiscount={totalDiscount}
-          totalKHR={Number(
-            Formatter.formatCurrencyKH(total * (exchangeRate || 0)),
-          )}
+          totalKHR={Formatter.toKHR(total, exchangeRate || 0)}
           handleCheckout={handleCheckout}
           by={currentTable?.orders?.createdBy?.fullname || ""}
         />

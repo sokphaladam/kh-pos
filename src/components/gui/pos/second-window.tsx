@@ -227,7 +227,7 @@ export function POSSecondWindow({ data, onClosed }: Props) {
                 </div>
                 <div className="flex justify-end font-semibold text-xs text-muted-foreground">
                   <span>
-                    ({Formatter.formatCurrencyKH(subtotal * exchangeRate)})
+                    ({Formatter.formatCurrencyKH(Formatter.toKHR(subtotal, exchangeRate))})
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -262,7 +262,7 @@ export function POSSecondWindow({ data, onClosed }: Props) {
                   <span>
                     (
                     {Formatter.formatCurrencyKH(
-                      totalAfterDiscount * (exchangeRate || 0)
+                      Formatter.toKHR(totalAfterDiscount, exchangeRate || 0)
                     )}
                     )
                   </span>

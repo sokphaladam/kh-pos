@@ -1,3 +1,4 @@
+import { Formatter } from "@/lib/formatter";
 import { LoadingState } from "@/components/ui/state";
 import { useQueryOrder } from "@/app/hooks/use-query-order";
 import { useCurrencyFormat } from "@/hooks/use-currency-format";
@@ -115,11 +116,35 @@ export function OrderDetail(props: Props) {
           ?.value?.split(",")[0]
       : "default";
 
-  const receive =
+  const exchangeRate = Number(
+    setting?.data?.result?.find((f) => f.option === "EXCHANGE_RATE")?.value ||
+      0,
+  );
+  const grandTotal = sub_total - discountAmount;
+  const rawReceive =
     data?.result?.payments.reduce((a, b) => (a = a + Number(b.amountUsd)), 0) ||
     0;
 
-  const change = receive <= 0 ? 0 : receive - (sub_total - discountAmount);
+  // USD base: the KHR due is rounded up to ៛100, so a KHR payment that only
+  // overpays that rounding gap (៛131,900 on a $32.15 bill = $32.17) settles
+  // to the grand total with no change.
+  const settleKhr = currencyCode !== "KHR" && exchangeRate > 0 && rawReceive > 0;
+  const change = settleKhr
+    ? Formatter.settleChange(rawReceive, grandTotal, exchangeRate).usd
+    : rawReceive <= 0
+      ? 0
+      : rawReceive - grandTotal;
+  const settledReceived = settleKhr
+    ? Formatter.settleReceivedUsd(
+        (data?.result?.payments || []).map((p) => ({
+          usd: Number(p.amountUsd),
+          currency: p.currency,
+        })),
+        grandTotal,
+        change,
+      )
+    : null;
+  const receive = settledReceived ? settledReceived.total : rawReceive;
 
   const isMovie =
     (data?.result?.orderDetail.filter(
@@ -299,7 +324,11 @@ export function OrderDetail(props: Props) {
                           )
                         </span>
                         <span className="text-muted-foreground">
-                          {formatForDisplay(Number(payment.amountUsd))}
+                          {formatForDisplay(
+                            settledReceived
+                              ? settledReceived.lines[index]
+                              : Number(payment.amountUsd),
+                          )}
                         </span>
                       </div>
                     </div>

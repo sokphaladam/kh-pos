@@ -170,6 +170,85 @@ export class Formatter {
       .replace("KHR", "៛");
   };
 
+  /** Smallest riel note in circulation; KHR amounts are settled in steps of this. */
+  static readonly KHR_ROUND_UNIT = 100;
+
+  /**
+   * Convert a USD amount the customer must pay into KHR, rounded UP to the
+   * nearest ៛100 (e.g. $33.35 × 4100 = ៛136,735 → ៛136,800).
+   * Use for totals, sub totals, grand totals and remaining balances.
+   */
+  static toKHR(usd: number, rate: number) {
+    const khr = Math.round(Number(usd || 0) * Number(rate || 0) * 100) / 100;
+    if (khr <= 0) return 0;
+    return Math.ceil(khr / Formatter.KHR_ROUND_UNIT) * Formatter.KHR_ROUND_UNIT;
+  }
+
+  /**
+   * Convert a USD amount given back to the customer into KHR, rounded DOWN to
+   * the nearest ៛100 (a shop can't hand out less than a ៛100 note).
+   */
+  static toKHRChange(usd: number, rate: number) {
+    const khr = Math.round(Number(usd || 0) * Number(rate || 0) * 100) / 100;
+    if (khr <= 0) return 0;
+    return (
+      Math.floor(khr / Formatter.KHR_ROUND_UNIT) * Formatter.KHR_ROUND_UNIT
+    );
+  }
+
+  /**
+   * Change owed after payment, with the order due rounded up to ៛100.
+   * An overpayment that only covers the ៛100 rounding gap (e.g. paying
+   * ៛136,800 for a ៛136,735 bill) is not change: both values are 0.
+   */
+  static settleChange(receivedUsd: number, dueUsd: number, rate: number) {
+    const rawUsd = Math.max(
+      0,
+      Math.round((Number(receivedUsd || 0) - Number(dueUsd || 0)) * 100) / 100,
+    );
+    if (!rate || rate <= 0) return { usd: rawUsd, khr: 0 };
+    const receivedKhr =
+      Math.round(Number(receivedUsd || 0) * Number(rate) * 100) / 100;
+    const diff = receivedKhr - Formatter.toKHR(dueUsd, rate);
+    const khr =
+      diff <= 0
+        ? 0
+        : Math.floor(diff / Formatter.KHR_ROUND_UNIT) *
+          Formatter.KHR_ROUND_UNIT;
+    return { usd: khr === 0 ? 0 : rawUsd, khr };
+  }
+
+  /**
+   * USD values to print for each payment line once the ៛100 rounding gap is
+   * absorbed. Paying ៛131,900 for a $32.15 bill is $32.1707, but on the
+   * receipt it settles to $32.15 so Received − Grand Total = Change.
+   * The gap is taken from KHR payments first (they caused it), last first.
+   */
+  static settleReceivedUsd(
+    lines: { usd: number; currency: string }[],
+    dueUsd: number,
+    changeUsd: number,
+  ) {
+    const usd = lines.map((l) => Number(l.usd || 0));
+    const received = usd.reduce((a, b) => a + b, 0);
+    let gap = Math.max(
+      0,
+      received - (Number(dueUsd || 0) + Number(changeUsd || 0)),
+    );
+    // Walked from the end: KHR lines (last first), then the others.
+    const order = [
+      ...lines.map((_, i) => i).filter((i) => lines[i].currency !== "KHR"),
+      ...lines.map((_, i) => i).filter((i) => lines[i].currency === "KHR"),
+    ];
+    for (let k = order.length - 1; k >= 0 && gap > 0; k--) {
+      const i = order[k];
+      const take = Math.min(usd[i], gap);
+      usd[i] -= take;
+      gap -= take;
+    }
+    return { lines: usd, total: usd.reduce((a, b) => a + b, 0) };
+  }
+
   static autoFormatDateInput(
     raw: string,
     format: string = "dd/MM/yyyy",
@@ -239,7 +318,7 @@ export class Formatter {
         currency: "KHR",
         minimumFractionDigits: 0,
       })
-        .format(value * rate)
+        .format(Formatter.toKHR(value, rate))
         .replace("KHR", ""),
     };
   }

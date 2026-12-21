@@ -352,7 +352,7 @@ function buildInvoiceModel(data: PublicInvoiceResult) {
     });
   const approx = (n: number) =>
     isBaseUSD
-      ? Formatter.formatCurrencyKH(n * exchangeRate)
+      ? Formatter.formatCurrencyKH(Formatter.toKHR(n, exchangeRate))
       : `$${(n / exchangeRate).toFixed(2)}`;
 
   const shopName = (setting("INVOICE_RECEIPT").split(",")[1] || "").trim() ||
@@ -449,7 +449,26 @@ function buildInvoiceModel(data: PublicInvoiceResult) {
     }
     return a + Number(b.amountUsd);
   }, 0);
-  const change = receive <= 0 ? 0 : receive - totalAfterDiscount;
+  const change =
+    receive <= 0
+      ? 0
+      : isBaseUSD
+        ? Formatter.settleChange(receive, totalAfterDiscount, exchangeRate).usd
+        : receive - totalAfterDiscount;
+  // Absorb the ៛100 rounding gap so a KHR payment of ៛131,900 on a $32.15
+  // bill shows $32.15, not $32.17 (see Formatter.settleReceivedUsd).
+  const paymentLines = payments.map((p: any) => ({
+    usd:
+      p.currency === "KHR" && isBaseUSD
+        ? Number(p.amount) / Number(p.exchangeRate)
+        : Number(p.amountUsd),
+    currency: p.currency,
+  }));
+  const paymentUsd =
+    isBaseUSD && receive > 0
+      ? Formatter.settleReceivedUsd(paymentLines, totalAfterDiscount, change)
+          .lines
+      : paymentLines.map((l: { usd: number }) => l.usd);
 
   const invoiceNoStr = String(orderInfo.invoiceNo ?? "");
   const invoiceLabel =
@@ -506,13 +525,10 @@ function buildInvoiceModel(data: PublicInvoiceResult) {
     })),
     total: money(totalAfterDiscount),
     totalApprox: approx(totalAfterDiscount),
-    payments: payments.map((p: any) => {
-      const amt =
-        p.currency === "KHR" && isBaseUSD
-          ? Number(p.amount) / Number(p.exchangeRate)
-          : Number(p.amountUsd);
-      return { method: p.paymentMethod || "Payment", amount: money(amt) };
-    }),
+    payments: payments.map((p: any, i: number) => ({
+      method: p.paymentMethod || "Payment",
+      amount: money(paymentUsd[i]),
+    })),
     change: money(change),
   };
 }

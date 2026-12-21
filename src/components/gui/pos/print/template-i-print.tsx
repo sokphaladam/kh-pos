@@ -67,12 +67,26 @@ export function TemplateIPrint({
   // Math.max(0, ...) also normalizes away the "-0.00"/"-៛0" that floating
   // point rounding can leave when payment exactly covers the total (e.g.
   // receive - totalAfterDiscount landing on -1e-13 instead of 0).
-  const change = Math.max(
-    0,
-    Math.round(
-      (receive <= 0 ? 0 : receive - totalAfterDiscount) * 100,
-    ) / 100,
+  // KHR grand total is rounded up to ៛100, so overpaying only that rounding
+  // gap leaves no change (see Formatter.settleChange).
+  const settled = Formatter.settleChange(
+    receive <= 0 ? 0 : receive,
+    receive <= 0 ? 0 : totalAfterDiscount,
+    exchangeRate,
   );
+  const change = settled.usd;
+  // USD per payment line, with the ៛100 rounding gap absorbed
+  // (see Formatter.settleReceivedUsd).
+  const paymentUsd = (() => {
+    const lines = (order?.payments || []).map((p) => ({
+      usd: Number(p.amountUsd),
+      currency: p.currency,
+    }));
+    const recv = lines.reduce((a, l) => a + l.usd, 0);
+    if (recv <= 0 || !exchangeRate) return lines.map((l) => l.usd);
+    const chg = Formatter.settleChange(recv, totalAfterDiscount, exchangeRate).usd;
+    return Formatter.settleReceivedUsd(lines, totalAfterDiscount, chg).lines;
+  })();
   const invoiceReceiptValue = defaultInvoice
     ? defaultInvoice
     : setting?.data?.result?.find((f) => f.option === "INVOICE_RECEIPT")?.value;
@@ -409,7 +423,7 @@ export function TemplateIPrint({
                       }}
                     >
                       {Formatter.formatCurrencyKH(
-                        totalAfterDiscount * exchangeRate
+                        Formatter.toKHR(totalAfterDiscount, exchangeRate)
                       )}
                     </div>
                   </div>
@@ -459,16 +473,16 @@ export function TemplateIPrint({
                       );
                     })}
                     <div style={{ height: "1.5rem" }}>
-                      {Formatter.formatCurrencyKH(change * exchangeRate)}
+                      {Formatter.formatCurrencyKH(settled.khr)}
                     </div>
                   </div>
                 </td>
                 <td style={{ textAlign: "right", border: "none", padding: 0 }}>
                   <div className="display_sub">
-                    {order?.payments.map((x) => {
+                    {order?.payments.map((x, i) => {
                       return (
                         <div style={{ height: "1.5rem" }} key={x.paymentId}>
-                          ${Number(x.amountUsd).toFixed(2)}
+                          ${paymentUsd[i].toFixed(2)}
                         </div>
                       );
                     })}

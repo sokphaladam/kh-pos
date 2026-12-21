@@ -90,7 +90,7 @@ export function DefaultPrint({
 
   const totalKHR =
     currency === "$"
-      ? Formatter.formatCurrencyKH(total * exchangeRate)
+      ? Formatter.formatCurrencyKH(Formatter.toKHR(total, exchangeRate))
       : `$${(total / exchangeRate).toFixed(2)}`;
   const totalDiscount = order?.orderDetail.reduce(
     (sum, item) => sum + Number(item.discountAmount || 0),
@@ -118,12 +118,33 @@ export function DefaultPrint({
   // Math.max(0, ...) also normalizes away the "-0.00"/"-៛0" that floating
   // point rounding can leave when payment exactly covers the total (e.g.
   // receive - totalAfterDiscount landing on -1e-13 instead of 0).
-  const change = Math.max(
-    0,
-    Math.round(
-      (receive <= 0 ? 0 : receive - totalAfterDiscount) * 100,
-    ) / 100,
-  );
+  // In USD mode the KHR grand total is rounded up to ៛100, so a payment that
+  // only overpays that rounding gap leaves no change (see Formatter.settleChange).
+  const settled =
+    currency === "$" && receive > 0
+      ? Formatter.settleChange(receive, totalAfterDiscount, exchangeRate)
+      : null;
+  const change = settled
+    ? settled.usd
+    : Math.max(
+        0,
+        Math.round(
+          (receive <= 0 ? 0 : receive - totalAfterDiscount) * 100,
+        ) / 100,
+      );
+  // USD column on the receipt: absorb the ៛100 rounding gap so
+  // Received − Grand Total = Change (e.g. ៛131,900 shows $32.15, not $32.17).
+  const paymentUsdLines = (order?.payments || []).map((payment) => ({
+    usd:
+      payment.currency === "KHR" && currency === "$"
+        ? Number(payment.amount) / Number(payment.exchangeRate)
+        : Number(payment.amountUsd),
+    currency: payment.currency,
+  }));
+  const settledReceived = settled
+    ? Formatter.settleReceivedUsd(paymentUsdLines, totalAfterDiscount, change)
+    : null;
+  const receiveUsdDisplay = settledReceived ? settledReceived.total : receive;
   const invoiceReceiptValue = defaultInvoice
     ? defaultInvoice
     : setting?.data?.result?.find((f) => f.option === "INVOICE_RECEIPT")?.value;
@@ -613,7 +634,11 @@ export function DefaultPrint({
                         {totalDiscount && invoiceReceipt.at(7) === "amount"
                           ? currency === "$"
                             ? Formatter.formatCurrencyKH(
-                                (totalDiscount || 0) * exchangeRate,
+                                Formatter.toKHR(total, exchangeRate) -
+                                  Formatter.toKHR(
+                                    totalAfterDiscount,
+                                    exchangeRate,
+                                  ),
                               )
                             : `$${(
                                 Number(totalDiscount) / exchangeRate
@@ -667,7 +692,10 @@ export function DefaultPrint({
                       {totalAfterDiscount
                         ? currency === "$"
                           ? Formatter.formatCurrencyKH(
-                              totalAfterDiscount * exchangeRate,
+                              Formatter.toKHR(
+                                totalAfterDiscount,
+                                exchangeRate,
+                              ),
                             )
                           : `$${(
                               Number(totalAfterDiscount) / exchangeRate
@@ -754,7 +782,7 @@ export function DefaultPrint({
 
                     <div style={{ height: "1.5rem" }}>
                       {currency === "$"
-                        ? Formatter.formatCurrencyKH(change * exchangeRate)
+                        ? Formatter.formatCurrencyKH(settled?.khr || 0)
                         : `$${(Number(change) / exchangeRate).toFixed(2)}`}
                     </div>
                   </div>
@@ -762,14 +790,12 @@ export function DefaultPrint({
                 <td style={{ textAlign: "right", border: "none", padding: 0 }}>
                   <div className="display_sub">
                     <div style={{ height: "1.5rem", fontWeight: "bold" }}>
-                      {formatForDisplay(Number(receive))}
+                      {formatForDisplay(Number(receiveUsdDisplay))}
                     </div>
-                    {order?.payments.map((payment) => {
-                      const amount =
-                        payment.currency === "KHR" && currency === "$"
-                          ? Number(payment.amount) /
-                            Number(payment.exchangeRate)
-                          : Number(payment.amountUsd);
+                    {order?.payments.map((payment, pIdx) => {
+                      const amount = settledReceived
+                        ? settledReceived.lines[pIdx]
+                        : paymentUsdLines[pIdx].usd;
                       return (
                         <div
                           style={{ height: "1.5rem" }}

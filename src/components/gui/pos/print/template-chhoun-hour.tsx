@@ -49,6 +49,18 @@ export function TemplateChhounHour({
     0
   );
   const totalAfterDiscount = total - (totalDiscount || 0);
+  // USD per payment line, with the ៛100 rounding gap absorbed
+  // (see Formatter.settleReceivedUsd).
+  const paymentUsd = (() => {
+    const lines = (order?.payments || []).map((p) => ({
+      usd: Number(p.amountUsd),
+      currency: p.currency,
+    }));
+    const recv = lines.reduce((a, l) => a + l.usd, 0);
+    if (recv <= 0 || !exchangeRate) return lines.map((l) => l.usd);
+    const chg = Formatter.settleChange(recv, totalAfterDiscount, exchangeRate).usd;
+    return Formatter.settleReceivedUsd(lines, totalAfterDiscount, chg).lines;
+  })();
   const discountSources = summarizeReceiptDiscounts(
     order?.orderDetail,
     totalDiscount || 0,
@@ -357,7 +369,7 @@ export function TemplateChhounHour({
                       }}
                     >
                       {Formatter.formatCurrencyKH(
-                        totalAfterDiscount * exchangeRate
+                        Formatter.toKHR(totalAfterDiscount, exchangeRate)
                       )
                         ?.toString()
                         .replace("៛", "") + " R"}
@@ -382,10 +394,10 @@ export function TemplateChhounHour({
                   colSpan={2}
                 >
                   <div className="display_sub">
-                    {order?.payments.map((x) => {
+                    {order?.payments.map((x, i) => {
                       return (
                         <div style={{ height: "1.5rem" }} key={x.paymentId}>
-                          {x.paymentMethod}: ${Number(x.amountUsd).toFixed(2)}
+                          {x.paymentMethod}: ${paymentUsd[i].toFixed(2)}
                         </div>
                       );
                     })}

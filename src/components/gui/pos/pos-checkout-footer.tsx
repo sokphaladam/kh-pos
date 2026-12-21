@@ -143,8 +143,8 @@ function DrawerCheckout({
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {Formatter.formatCurrencyKH(
-                      totalAfterDiscount * (exchangeRate || 0),
-                    )}
+                    Formatter.toKHR(totalAfterDiscount, exchangeRate || 0),
+                  )}
                   </div>
                 </div>
               </div>
@@ -212,9 +212,8 @@ export function POSCheckoutFooter() {
   const total =
     orders &&
     orders.carts.reduce((sum, item) => sum + Number(item.usd || 0), 0);
-  const totalKHR =
-    orders &&
-    orders.carts.reduce((sum, item) => sum + Number(item.khr || 0), 0);
+  // KHR due is rounded up to the nearest ៛100 (see Formatter.toKHR).
+  const totalKHR = Formatter.toKHR(total || 0, exchangeRate || 0);
   const totalDiscount =
     orders &&
     orders.carts.reduce(
@@ -586,7 +585,7 @@ export function POSCheckoutFooter() {
                 </div>
                 <div className="text-sm text-muted-foreground">
                   {Formatter.formatCurrencyKH(
-                    totalAfterDiscount * (exchangeRate || 0),
+                    Formatter.toKHR(totalAfterDiscount, exchangeRate || 0),
                   )}
                 </div>
               </div>

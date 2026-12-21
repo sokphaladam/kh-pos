@@ -88,7 +88,7 @@ export function TemplateFunbeerking(props: Props) {
 
   const totalKHR =
     currency === "$"
-      ? Formatter.formatCurrencyKH(total * exchangeRate)
+      ? Formatter.formatCurrencyKH(Formatter.toKHR(total, exchangeRate))
       : `$${(total / exchangeRate).toFixed(2)}`;
 
   const totalDiscount = order?.orderDetail.reduce(
@@ -106,12 +106,32 @@ export function TemplateFunbeerking(props: Props) {
   // Math.max(0, ...) also normalizes away the "-0.00"/"-៛0" that floating
   // point rounding can leave when payment exactly covers the total (e.g.
   // receive - totalAfterDiscount landing on -1e-13 instead of 0).
-  const change = Math.max(
+  // In USD mode the KHR grand total is rounded up to ៛100, so a payment that
+  // only overpays that rounding gap leaves no change (see Formatter.settleChange).
+  const settled =
+    currency === "$" && receive > 0
+      ? Formatter.settleChange(receive, totalAfterDiscount, exchangeRate)
+      : null;
+  const changeRaw = Math.max(
     0,
     Math.round(
       (receive <= 0 ? 0 : receive - totalAfterDiscount) * 100,
     ) / 100,
   );
+  const change = settled ? settled.usd : changeRaw;
+  // USD column on the receipt: absorb the ៛100 rounding gap so
+  // Received − Grand Total = Change (e.g. ៛131,900 shows $32.15, not $32.17).
+  const paymentUsdLines = (order?.payments || []).map((payment) => ({
+    usd:
+      payment.currency === "KHR" && currency === "$"
+        ? Number(payment.amount) / Number(payment.exchangeRate)
+        : Number(payment.amountUsd),
+    currency: payment.currency,
+  }));
+  const settledReceived = settled
+    ? Formatter.settleReceivedUsd(paymentUsdLines, totalAfterDiscount, change)
+    : null;
+  const receiveUsdDisplay = settledReceived ? settledReceived.total : receive;
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const displayTotalDiscount =
@@ -620,8 +640,9 @@ export function TemplateFunbeerking(props: Props) {
                           : invoiceReceipt.at(7) === "amount"
                             ? currency === "$"
                               ? Formatter.formatCurrencyKH(
-                                  (totalDiscount || 0) * exchangeRate,
-                                )
+                              Formatter.toKHR(total, exchangeRate) -
+                                Formatter.toKHR(totalAfterDiscount, exchangeRate),
+                            )
                               : `$${(
                                   Number(totalDiscount) / exchangeRate
                                 ).toFixed(2)}`
@@ -694,7 +715,7 @@ export function TemplateFunbeerking(props: Props) {
                       {totalAfterDiscount
                         ? currency === "$"
                           ? Formatter.formatCurrencyKH(
-                              totalAfterDiscount * exchangeRate,
+                              Formatter.toKHR(totalAfterDiscount, exchangeRate),
                             )
                           : `$${(
                               Number(totalAfterDiscount) / exchangeRate
@@ -770,8 +791,9 @@ export function TemplateFunbeerking(props: Props) {
                     <div style={{ height: "1.5rem" }}>
                       {currency === "$"
                         ? Formatter.formatCurrencyKH(
-                            (totalDiscount || 0) * exchangeRate,
-                          )
+                              Formatter.toKHR(total, exchangeRate) -
+                                Formatter.toKHR(totalAfterDiscount, exchangeRate),
+                            )
                         : `$${(Number(totalDiscount || 0) / exchangeRate).toFixed(2)}`}
                     </div>
                     {/* Display payment list from customer pay*/}
@@ -795,7 +817,7 @@ export function TemplateFunbeerking(props: Props) {
 
                     <div style={{ height: "1.5rem" }}>
                       {currency === "$"
-                        ? Formatter.formatCurrencyKH(change * exchangeRate)
+                        ? Formatter.formatCurrencyKH(settled?.khr || 0)
                         : `$${(Number(change) / exchangeRate).toFixed(2)}`}
                     </div>
                   </div>
@@ -803,19 +825,17 @@ export function TemplateFunbeerking(props: Props) {
                 <td style={{ textAlign: "right", border: "none", padding: 0 }}>
                   <div className="display_sub">
                     <div style={{ height: "1.5rem" }}>
-                      {formatForDisplay(Number(receive))}
+                      {formatForDisplay(Number(receiveUsdDisplay))}
                     </div>
                     <div style={{ height: "1.5rem" }}>
                       {totalDiscount
                         ? `${formatForDisplay(Number(totalDiscount))}`
                         : formatForDisplay(0)}
                     </div>
-                    {order?.payments.map((payment) => {
-                      const amount =
-                        payment.currency === "KHR" && currency === "$"
-                          ? Number(payment.amount) /
-                            Number(payment.exchangeRate)
-                          : Number(payment.amountUsd);
+                    {order?.payments.map((payment, pIdx) => {
+                      const amount = settledReceived
+                        ? settledReceived.lines[pIdx]
+                        : paymentUsdLines[pIdx].usd;
                       return (
                         <div
                           style={{ height: "1.5rem" }}
