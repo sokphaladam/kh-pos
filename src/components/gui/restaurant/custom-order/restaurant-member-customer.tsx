@@ -500,7 +500,7 @@ export const restaurantMemberSheet = createSheet<
 export function RestaurantMemberBar({ table }: { table?: RestaurantTable }) {
   const { loading, isRequest } = useRestaurant();
   const member = useMember(table);
-  const hasOrder = !!table?.orders?.invoiceNo;
+  const hasOrder = !!table?.orders?.orderId;
   const isDelivery = table?.orders?.servedType === "food_delivery";
   const { attach, isMutating } = useAttachMember(table);
 

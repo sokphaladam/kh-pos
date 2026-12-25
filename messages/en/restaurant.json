@@ -8,5 +8,16 @@
     "cancel": "Go back",
     "confirmPrint": "Print anyway",
     "confirmCheckout": "Checkout anyway"
+  },
+  "queue": {
+    "saved": "Saved",
+    "saving": "Saving...",
+    "notSent": "{count} not sent",
+    "retry": "Retry",
+    "rejected": "Table {table}: {count} change(s) not saved. {reason}",
+    "kitchenOffline": "No connection. Items are kept on this device; send to kitchen when you are back online.",
+    "failed": "Could not finish. Check the connection and try again.",
+    "logoutPending": "{count} order change(s) are not sent yet. Wait until they are saved before logging out.",
+    "offlineBanner": "No connection. You can keep adding items; kitchen and payment need a connection."
   }
 }

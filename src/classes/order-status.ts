@@ -86,8 +86,13 @@ export class OrderStatusService {
         this.moveInTransaction(trx, orderId, moves, directPrint),
       );
     } catch (err) {
-      // MySQL deadlock: everything was rolled back, so the batch can be re-run.
-      if (_retries > 0 && (err as { errno?: number })?.errno === 1213) {
+      // MySQL deadlock: everything was rolled back, so the batch can be re-run
+      // (by the caller when it owns the transaction).
+      if (
+        _retries > 0 &&
+        !this.tx.isTransaction &&
+        (err as { errno?: number })?.errno === 1213
+      ) {
         await new Promise((resolve) =>
           setTimeout(resolve, 50 + Math.random() * 100),
         );

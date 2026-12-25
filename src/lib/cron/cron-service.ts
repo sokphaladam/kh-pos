@@ -5,6 +5,7 @@ import { registerDailyProductReportJob } from "./jobs/daily-product-report.js";
 import { registerDailyMovieShowtimeReportJob } from "./jobs/daily-movie-showtime-report.js";
 import { registerDailyAccountBookingMovieShowtimeJob } from "./jobs/daily-account-booking-movie-showtime.js";
 import { registerDailyAccountBookingSaleOrderJob } from "./jobs/daily-account-booking-sale-order.js";
+import { registerCleanClientActionJob } from "./jobs/clean-client-action.js";
 
 const logger = new CronLogger("CronService");
 
@@ -29,6 +30,7 @@ export class CronService {
       "dailyAccountBookingSaleOrder",
       registerDailyAccountBookingSaleOrderJob(),
     );
+    this.jobs.set("cleanClientAction", registerCleanClientActionJob());
 
     logger.info(`Started ${this.jobs.size} cron jobs`);
 

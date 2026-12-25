@@ -15,6 +15,7 @@ import { Formatter } from "@/lib/formatter";
 import { useAuthentication } from "contexts/authentication-context";
 import { useCurrencyFormat } from "@/hooks/use-currency-format";
 import { CreditCard, LaptopMinimalCheck } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -173,6 +174,7 @@ export function RestaurantCheckout() {
   );
   const { setting } = useAuthentication();
   const { checkout } = useRestaurantActions();
+  const t = useTranslations("restaurant");
   const [checkingOut, setCheckingOut] = useState(false);
   const [printingOrder, setPrintingOrder] = useState(null);
   const currentOrder = useMemo(
@@ -252,27 +254,10 @@ export function RestaurantCheckout() {
       return;
     }
     setCheckingOut(true);
-    const payments = currentTable?.orders?.payments || [];
-    const haveSlotNeedTransfer = await getPickingList();
-    if (haveSlotNeedTransfer.length === 0) {
-      const result = await posPaymentDialog.show({
-        defaultPayments: payments,
-        totalOrder: Math.round(total * 100) / 100,
-        isPrint: true,
-        digitalTicket: false,
-        printTicket: false,
-      });
-      if (result.payment.length > 0 && currentTable?.tables) {
-        checkout(currentTable?.tables, result.payment);
-      }
-    } else {
-      const res = await POSCheckoutVerifyDialog.show({
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        item: haveSlotNeedTransfer as any,
-        orderId: currentTable?.orders?.orderId || "",
-      });
-
-      if (!!res) {
+    try {
+      const payments = currentTable?.orders?.payments || [];
+      const haveSlotNeedTransfer = await getPickingList();
+      if (haveSlotNeedTransfer.length === 0) {
         const result = await posPaymentDialog.show({
           defaultPayments: payments,
           totalOrder: Math.round(total * 100) / 100,
@@ -280,14 +265,39 @@ export function RestaurantCheckout() {
           digitalTicket: false,
           printTicket: false,
         });
-
         if (result.payment.length > 0 && currentTable?.tables) {
           checkout(currentTable?.tables, result.payment);
         }
+      } else {
+        const res = await POSCheckoutVerifyDialog.show({
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          item: haveSlotNeedTransfer as any,
+          orderId: currentTable?.orders?.orderId || "",
+        });
+
+        if (!!res) {
+          const result = await posPaymentDialog.show({
+            defaultPayments: payments,
+            totalOrder: Math.round(total * 100) / 100,
+            isPrint: true,
+            digitalTicket: false,
+            printTicket: false,
+          });
+
+          if (result.payment.length > 0 && currentTable?.tables) {
+            checkout(currentTable?.tables, result.payment);
+          }
+        }
       }
+    } catch (error) {
+      // Also when the connection drops: the cart stays on screen, so the
+      // button must work again.
+      console.error(error);
+      toast.error(t("queue.failed"));
+    } finally {
+      setCheckingOut(false);
     }
-    setCheckingOut(false);
-  }, [currentTable, currentOrder, getPickingList, checkout, total, currentShift]);
+  }, [currentTable, currentOrder, getPickingList, checkout, total, currentShift, t]);
 
   return (
     <>

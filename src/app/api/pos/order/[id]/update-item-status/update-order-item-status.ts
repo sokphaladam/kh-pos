@@ -1,5 +1,9 @@
 import { OrderService } from "@/classes/order";
-import { type KitchenPrintItem, OrderStatusService } from "@/classes/order-status";
+import {
+  type KitchenPrintItem,
+  OrderStatusService,
+} from "@/classes/order-status";
+import { runClientAction } from "@/lib/server-functions/client-action";
 import withAuthApi from "@/lib/server-functions/with-auth-api";
 import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -12,7 +16,7 @@ const UpdateOrderItemStatusItemsSchema = z
       fromStatus: z.enum(["pending", "cooking"]),
       toStatus: z.enum(["cooking", "served"]),
       qty: z.number().min(1),
-    })
+    }),
   )
   .min(1);
 
@@ -51,30 +55,37 @@ export const updateOrderItemStatusAPI = withAuthApi<
   { id: string },
   UpdateOrderItemStatusSchemaAPIInput,
   UpdateOrderItemStatusResponse
->(async ({ db, params, body, userAuth }) => {
-  const order = new OrderService(db);
-
+>(async ({ db, req, params, body, userAuth }) => {
   const { id } = idSchema.parse(params);
-
-  const isCompleted = await order.checkOrderCompleted(id);
-
-  if (isCompleted) {
-    throw new Error("Order already checkout");
-  }
 
   const parsed = UpdateOrderItemStatusSchema.parse(body);
   const input = Array.isArray(parsed) ? parsed : parsed.items;
   const directPrint = !Array.isArray(parsed) && !!parsed.directPrint;
 
-  const update = new OrderStatusService(db, userAuth.admin!);
-  const kitchenPrintItems = await update.moveOrderItemsStatus(
-    id,
-    input,
-    directPrint
+  const user = userAuth.admin!;
+  const kitchenPrintItems = await runClientAction(
+    db,
+    req,
+    "move-status",
+    user.id,
+    async (trx) => {
+      const isCompleted = await new OrderService(trx).checkOrderCompleted(id);
+
+      if (isCompleted) {
+        throw new Error("Order already checkout");
+      }
+
+      return new OrderStatusService(trx, user).moveOrderItemsStatus(
+        id,
+        input,
+        directPrint,
+      );
+    },
+    { lockOrderId: id },
   );
 
   return NextResponse.json(
     { success: true, kitchenPrintItems },
-    { status: 200 }
+    { status: 200 },
   );
 });

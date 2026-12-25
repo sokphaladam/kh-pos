@@ -1,17 +1,10 @@
 import type { UpdateOrderItemStatusItemsInput } from "@/app/api/pos/order/[id]/update-item-status/update-order-item-status";
 import {
-  requestAutoInvoiceNumber,
   requestDeleteOrder,
   requestOrderPrintTime,
-  useCreateOrder,
   useMutationCheckout,
-  useMutationCreateOrderItem,
-  useMutationDeleteOrderItem,
 } from "@/app/hooks/use-query-order";
-import {
-  useMutationForceUpdateQtyByStatus,
-  useMutationUpdateOrderItemStatusAPI,
-} from "@/app/hooks/use-query-order-update-status-item";
+import { useMutationUpdateOrderItemStatusAPI } from "@/app/hooks/use-query-order-update-status-item";
 import {
   requestUpdateTableStatus,
   useMutationDeleteTable,
@@ -25,58 +18,23 @@ import {
 } from "@/dataloader/product-variant-loader";
 import { table_restaurant_tables } from "@/generated/tables";
 import { generateId } from "@/lib/generate-id";
-import { ResponseType } from "@/lib/types";
+import { isOffline } from "@/lib/network-status";
+import type { NewQueuedAction } from "@/lib/order-queue";
+import { orderQueue } from "@/lib/order-queue-client";
 import { Printing } from "@/classes/cinema/printing";
-import { KitchenPrintItem } from "@/classes/order-status";
-import { useAuthentication } from "contexts/authentication-context";
+import { useTranslations } from "next-intl";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { PaymentProps } from "../../pos/types/post-types";
 import { RestaurantaAction } from "../class/restaurant";
+import { RestaurantAction } from "../class/restaurant-action-type";
 import {
   RestaurantOrder,
   RestaurantOrderItem,
   useRestaurant,
 } from "../contexts/restaurant-context";
 import { Customer } from "@/classes/customer";
-
-// Kitchen tickets go to the printer by exactly one path:
-// - this device's print-socket bridge is connected -> the request is sent with
-//   `directPrint: true`, the server skips print_queue and returns the tickets
-//   with a null id, and they are pushed here;
-// - otherwise the server queues them in print_queue and the print server's
-//   poller prints them.
-// Pushing a ticket that is also in print_queue made it print twice whenever
-// the poller picked the row up before it was removed, so tickets that have a
-// queue id are never pushed here.
-export function pushKitchenTicketsDirectToPrinter(
-  items: KitchenPrintItem[] | undefined,
-) {
-  if (!items?.length) return;
-  for (const item of items) {
-    if (item.id !== null && item.id !== undefined) continue;
-    try {
-      new Printing().send(
-        JSON.stringify({
-          // The bridge treats top-level `content` as a list of independent
-          // documents (one array entry printed as one job) - a kitchen
-          // ticket is a single document, so it must be wrapped in a
-          // one-element array, not spread as if each draw instruction
-          // inside it were its own document.
-          content: [item.content],
-          printer_info: { ...(item.printer_info as object), type: "kitchen_ticket" },
-          jobId:
-            typeof crypto !== "undefined" && crypto.randomUUID
-              ? crypto.randomUUID()
-              : String(Date.now()),
-        }),
-      );
-    } catch (err) {
-      console.error("Failed to push kitchen ticket over the print-socket:", err);
-    }
-  }
-}
 
 /**
  * Unit price for a new order line: the variant price plus the delivery
@@ -99,6 +57,41 @@ function linePriceFor(
   return price;
 }
 
+/** A line about to be added; `product.price` is the unit price to charge. */
+interface NewOrderLine {
+  id: string;
+  product: ProductVariantType & {
+    quantity: number;
+    notes?: OrderModifierType;
+    modifiers?: ProductModifierType[];
+  };
+  promotionSlotId?: string | null;
+}
+
+/** The line as the create-order and add-item APIs take it. */
+function lineInput({ id, product, promotionSlotId }: NewOrderLine) {
+  return {
+    id,
+    variantId: product.id,
+    qty: product.quantity,
+    price: String(product.price ?? 0),
+    discounts: [],
+    discountAmount: "0",
+    promotionSlotId,
+  };
+}
+
+function newLineUpdate(
+  table: table_restaurant_tables,
+  { id, product, promotionSlotId }: NewOrderLine,
+): RestaurantAction {
+  return {
+    type: "SELECT_PRODUCT",
+    // Always its own line, even when the variant is already on the order.
+    payload: { table, id, product, promotionSlotId, forceNewLine: true },
+  };
+}
+
 /** One line of a promotion set to add to the cart. */
 export interface PromotionSetCartLine {
   product: ProductVariantType & { modifiers?: ProductModifierType[] };
@@ -117,6 +110,7 @@ export function useRestaurantActions() {
   const {
     dispatch,
     state,
+    getState,
     setPrintingOrder,
     setIsRequest,
     onRefetch,
@@ -127,21 +121,12 @@ export function useRestaurantActions() {
     (f) => f.tables?.id === params.get("table"),
   );
 
-  const { user } = useAuthentication();
-  const { trigger: triggerCreateOrder } = useCreateOrder();
-  const { trigger: triggerCreateOrderItem } = useMutationCreateOrderItem(
-    current?.orders?.orderId || "",
-  );
-  const { trigger: triggerDeleteOrderItem } = useMutationDeleteOrderItem(
-    current?.orders?.orderId || "",
-  );
+  const t = useTranslations("restaurant");
   const { trigger: triggerCheckout } = useMutationCheckout(
     current?.orders?.orderId || "",
   );
   const { trigger: triggerUpdateOrderItemStatus } =
     useMutationUpdateOrderItemStatusAPI(current?.orders?.orderId || "");
-  const { trigger: triggerForceUpdateQtyByStatus } =
-    useMutationForceUpdateQtyByStatus(current?.orders?.orderId || "");
 
   const { trigger: triggerDeleteTable } = useMutationDeleteTable();
 
@@ -151,31 +136,87 @@ export function useRestaurantActions() {
     Printing.warmUp();
   }, []);
 
+  /**
+   * Run something that needs the server's answer. Blocks the buttons meanwhile
+   * and tells the user when there is no connection.
+   */
+  const runOnline = useCallback(
+    async (run: () => Promise<unknown>) => {
+      setIsRequest(true);
+      try {
+        await run();
+      } catch (error) {
+        console.error(error);
+        toast.error(t("queue.failed"));
+      } finally {
+        setIsRequest(false);
+      }
+    },
+    [setIsRequest, t],
+  );
+
+  /** Queue an API call; the caller has already updated the cart. */
+  const enqueue = useCallback(
+    (
+      table: table_restaurant_tables,
+      action: Omit<NewQueuedAction, "tableId" | "tableName" | "warehouseId">,
+    ) =>
+      orderQueue.enqueue({
+        ...action,
+        tableId: table.id,
+        tableName: table.table_name,
+        warehouseId: state.currentWarehouse?.id || "",
+      }),
+    [state.currentWarehouse?.id],
+  );
+
+  /** Apply cart updates now and queue the API call that saves them. */
+  const applyAndSave = useCallback(
+    (
+      table: table_restaurant_tables,
+      updates: RestaurantAction[],
+      action: Omit<
+        NewQueuedAction,
+        "tableId" | "tableName" | "warehouseId" | "replay"
+      >,
+    ) => {
+      for (const update of updates) dispatch(update);
+      enqueue(table, { ...action, replay: updates });
+    },
+    [dispatch, enqueue],
+  );
+
+  const getOrder = useCallback(
+    (tableId: string) =>
+      getState().activeTables.find((f) => f.tables?.id === tableId)?.orders,
+    [getState],
+  );
+
   const selectTable = useCallback(
     async (table: table_restaurant_tables) => {
-      setIsRequest(true);
       const toStatus: "available" | "order_taken" | "cleaning" =
         table.status === "available"
           ? "order_taken"
           : table.status === "cleaning"
             ? "available"
             : table.status || "available";
-      if (table.status !== toStatus) {
-        const res = await requestUpdateTableStatus(table.id, toStatus);
-        if (!res.success) {
-          return toast.error("Failed to update table status");
-        }
-      }
-      dispatch({
+      const update: RestaurantAction = {
         type: "SELECT_TABLE",
-        payload: {
-          table,
-          toStatus,
-        },
+        payload: { table, toStatus },
+      };
+      if (table.status === toStatus) return dispatch(update);
+
+      applyAndSave(table, [update], {
+        kind: "table-status",
+        orderId: "",
+        method: "PUT",
+        url: `/api/table/${table.id}`,
+        body: { status: toStatus },
+        lineIds: [],
+        mergeKey: "status",
       });
-      setIsRequest(false);
     },
-    [dispatch, setIsRequest],
+    [dispatch, applyAndSave],
   );
 
   const createTable = useCallback(
@@ -226,6 +267,61 @@ export function useRestaurantActions() {
     [dispatch, setIsRequest, triggerDeleteTable],
   );
 
+  /** Start the table's order with these lines. */
+  const createOrder = useCallback(
+    (table: table_restaurant_tables, lines: NewOrderLine[]) => {
+      const orderId = generateId();
+      const [first, ...rest] = lines;
+      applyAndSave(
+        table,
+        [
+          {
+            type: "FIRST_ORDER",
+            payload: {
+              table,
+              // Given by the server; set once the order is saved.
+              invoiceNo: "0",
+              orderId,
+              itemId: first.id,
+              product: first.product,
+              promotionSlotId: first.promotionSlotId,
+            },
+          },
+          ...rest.map((l) => newLineUpdate(table, l)),
+        ],
+        {
+          kind: "create-order",
+          orderId,
+          method: "POST",
+          url: "/api/pos/order",
+          body: {
+            orderId,
+            customerId: state.posInfo?.posCustomerId || "",
+            slotId: state.posInfo?.posSlotId || "",
+            tableNumber: table.id || "",
+            warehouseId: state.currentWarehouse?.id || "",
+            items: lines.map(lineInput),
+          },
+          lineIds: lines.map((l) => l.id),
+        },
+      );
+    },
+    [applyAndSave, state.posInfo, state.currentWarehouse?.id],
+  );
+
+  const addLine = useCallback(
+    (table: table_restaurant_tables, orderId: string, line: NewOrderLine) =>
+      applyAndSave(table, [newLineUpdate(table, line)], {
+        kind: "add-item",
+        orderId,
+        method: "POST",
+        url: `/api/pos/order/${orderId}/add-item`,
+        body: lineInput(line),
+        lineIds: [line.id],
+      }),
+    [applyAndSave],
+  );
+
   const selectProduct = useCallback(
     async (
       product: ProductVariantType & {
@@ -235,157 +331,62 @@ export function useRestaurantActions() {
       },
       table: table_restaurant_tables,
     ) => {
-      console.log(product);
-      setIsRequest(true);
-      const activeTableIndex = state.activeTables.findIndex(
-        (f) => f.tables?.id === table.id,
-      );
-      const id = generateId();
+      const order = getOrder(table.id);
 
-      // first create order
-      if (!state.activeTables[activeTableIndex].orders?.invoiceNo) {
-        const invoice = await requestAutoInvoiceNumber(1);
-        if (user && invoice.success) {
-          const create = (await triggerCreateOrder({
-            customerId: state.posInfo?.posCustomerId || "",
-            invoiceNo: Number(invoice.result?.at(0)),
-            slotId: state.posInfo?.posSlotId || "",
-            tableNumber: table.id || "",
-            warehouseId: state.currentWarehouse?.id || "",
-            items: [
-              {
-                id,
-                qty: product.quantity,
-                price: String(product.price ?? 0),
-                discounts: [],
-                discountAmount: "0",
-                variantId: product.id,
-              },
-            ],
-          })) as ResponseType<unknown>;
-
-          if (create.error) {
-            return toast.error(create.error);
-          }
-
-          if (create.success) {
-            dispatch({
-              type: "FIRST_ORDER",
-              payload: {
-                table,
-                invoiceNo: String(Number(invoice.result?.[0])),
-                orderId: String(create.result || ""),
-                itemId: id,
-                product,
-              },
-            });
-
-            // Server auto-applies a product-variant menu discount on the line;
-            // pull fresh order state so the cart shows it.
-            if (
-              (create as { variantDiscountApplied?: boolean })
-                .variantDiscountApplied
-            ) {
-              onRefetch?.();
-            }
-          }
-        }
-      } else {
-        // if order already exists, add product to order. resolveAddTarget picks
-        // the line to increment, or returns null to start a new line (identical
-        // variant, but the menu-discount cap is used up so the overflow unit
-        // must sit on its own full-price line).
-        const currentOrder = state.activeTables[activeTableIndex].orders;
-        const targetId = RestaurantaAction.resolveAddTarget(
-          currentOrder,
-          product,
-          state.orderDiscountRules,
-        );
-        const targetItem = targetId
-          ? currentOrder.items.find((item) => item.orderDetailId === targetId)
-          : undefined;
-
-        // If we have a target line, bump its quantity
-        if (targetItem) {
-          const qtyPending =
-            Number(
-              targetItem.status?.find((f) => f.status === "pending")?.qty || 0,
-            ) + 1;
-
-          const res = await triggerForceUpdateQtyByStatus({
-            orderDetailId: targetItem.orderDetailId || "",
-            qty: qtyPending,
-            status: "pending",
-          });
-          if (res.success) {
-            dispatch({
-              type: "SELECT_PRODUCT",
-              payload: {
-                product: {
-                  ...product,
-                  quantity: qtyPending,
-                },
-                table,
-                id: targetItem.orderDetailId,
-              },
-            });
-          } else {
-            toast.error("Failed to update product quantity");
-          }
-        } else {
-          // If product does not exist in order, add it
-          const price = linePriceFor(
-            product,
-            state.activeTables[activeTableIndex].orders,
-          );
-
-          const res = await triggerCreateOrderItem({
-            id,
-            variantId: product.id,
-            qty: product.quantity,
-            price: String(price),
-            discounts: [],
-            discountAmount: "0",
-          });
-          if (res.success) {
-            const productAfterExtraPrice = {
-              ...product,
-              price: price,
-            };
-            dispatch({
-              type: "SELECT_PRODUCT",
-              payload: {
-                product: productAfterExtraPrice,
-                table,
-                id,
-                // may be an overflow line for a variant already on the order
-                forceNewLine: true,
-              },
-            });
-
-            if (
-              (res.result as { variantDiscountApplied?: boolean })
-                ?.variantDiscountApplied
-            ) {
-              onRefetch?.();
-            }
-          } else {
-            toast.error("Failed to add product to order");
-          }
-        }
+      if (!order?.orderId) {
+        return createOrder(table, [{ id: generateId(), product }]);
       }
-      setIsRequest(false);
+
+      // resolveAddTarget picks the line to increment, or returns null to start a
+      // new line (identical variant, but the menu-discount cap is used up so the
+      // overflow unit must sit on its own full-price line).
+      const targetId = RestaurantaAction.resolveAddTarget(
+        order,
+        product,
+        state.orderDiscountRules,
+      );
+      const target = targetId
+        ? order.items.find((item) => item.orderDetailId === targetId)
+        : undefined;
+
+      if (!target) {
+        return addLine(table, order.orderId, {
+          id: generateId(),
+          product: { ...product, price: linePriceFor(product, order) },
+        });
+      }
+
+      const qty =
+        Number(target.status?.find((f) => f.status === "pending")?.qty || 0) +
+        1;
+      applyAndSave(
+        table,
+        [
+          {
+            type: "SELECT_PRODUCT",
+            payload: {
+              product: { ...product, quantity: qty },
+              table,
+              id: target.orderDetailId,
+            },
+          },
+        ],
+        {
+          kind: "set-qty",
+          orderId: order.orderId,
+          method: "PUT",
+          url: `/api/pos/order/${order.orderId}/update-item-status`,
+          body: {
+            orderDetailId: target.orderDetailId,
+            qty,
+            status: "pending",
+          },
+          lineIds: [target.orderDetailId],
+          mergeKey: `qty:${target.orderDetailId}:pending`,
+        },
+      );
     },
-    [
-      dispatch,
-      state,
-      user,
-      triggerCreateOrder,
-      triggerCreateOrderItem,
-      triggerForceUpdateQtyByStatus,
-      setIsRequest,
-      onRefetch,
-    ],
+    [getOrder, createOrder, addLine, applyAndSave, state.orderDiscountRules],
   );
 
   /**
@@ -402,130 +403,26 @@ export function useRestaurantActions() {
       const toAdd = lines.filter((l) => l.quantity > 0);
       if (toAdd.length === 0) return false;
 
-      setIsRequest(true);
-      try {
-        const activeTable = state.activeTables.find(
-          (f) => f.tables?.id === table.id,
-        );
-        const order = activeTable?.orders;
-        const items = toAdd.map((l) => ({
-          id: generateId(),
-          product: {
-            ...l.product,
-            quantity: l.quantity,
-            modifiers: l.product.modifiers ?? [],
-          },
+      const order = getOrder(table.id);
+      const newLines: NewOrderLine[] = toAdd.map((l) => ({
+        id: generateId(),
+        product: {
+          ...l.product,
+          quantity: l.quantity,
+          modifiers: l.product.modifiers ?? [],
           price: linePriceFor(l.product, order),
-          promotionSlotId: l.slotId ?? null,
-        }));
+        },
+        promotionSlotId: l.slotId ?? null,
+      }));
 
-        if (!order?.invoiceNo) {
-          // No order on the table yet: create it with every line at once.
-          const invoice = await requestAutoInvoiceNumber(1);
-          if (!user || !invoice.success) {
-            toast.error("Failed to create order");
-            return false;
-          }
-          const create = (await triggerCreateOrder({
-            customerId: state.posInfo?.posCustomerId || "",
-            invoiceNo: Number(invoice.result?.at(0)),
-            slotId: state.posInfo?.posSlotId || "",
-            tableNumber: table.id || "",
-            warehouseId: state.currentWarehouse?.id || "",
-            items: items.map((it) => ({
-              id: it.id,
-              qty: it.product.quantity,
-              price: String(it.price),
-              discounts: [],
-              discountAmount: "0",
-              variantId: it.product.id,
-              promotionSlotId: it.promotionSlotId,
-            })),
-          })) as ResponseType<unknown>;
-          if (!create.success) {
-            toast.error(create.error || "Failed to create order");
-            return false;
-          }
-
-          const [first, ...rest] = items;
-          dispatch({
-            type: "FIRST_ORDER",
-            payload: {
-              table,
-              invoiceNo: String(Number(invoice.result?.[0])),
-              orderId: String(create.result || ""),
-              itemId: first.id,
-              product: { ...first.product, price: first.price },
-              promotionSlotId: first.promotionSlotId,
-            },
-          });
-          for (const it of rest) {
-            dispatch({
-              type: "SELECT_PRODUCT",
-              payload: {
-                table,
-                id: it.id,
-                product: { ...it.product, price: it.price },
-                forceNewLine: true,
-                promotionSlotId: it.promotionSlotId,
-              },
-            });
-          }
-          if (
-            (create as { variantDiscountApplied?: boolean })
-              .variantDiscountApplied
-          ) {
-            onRefetch?.();
-          }
-          return true;
-        }
-
-        // Existing order: add the lines one after another (each call re-runs
-        // the server's order-wide discount pass, so keep them sequential).
-        let variantDiscountApplied = false;
-        for (const it of items) {
-          const res = await triggerCreateOrderItem({
-            id: it.id,
-            variantId: it.product.id,
-            qty: it.product.quantity,
-            price: String(it.price),
-            discounts: [],
-            discountAmount: "0",
-            promotionSlotId: it.promotionSlotId,
-          });
-          if (!res.success) {
-            toast.error("Failed to add product to order");
-            return false;
-          }
-          variantDiscountApplied ||= !!(
-            res.result as { variantDiscountApplied?: boolean }
-          )?.variantDiscountApplied;
-          dispatch({
-            type: "SELECT_PRODUCT",
-            payload: {
-              table,
-              id: it.id,
-              product: { ...it.product, price: it.price },
-              forceNewLine: true,
-              promotionSlotId: it.promotionSlotId,
-            },
-          });
-        }
-        if (variantDiscountApplied) onRefetch?.();
-        return true;
-      } finally {
-        setIsRequest(false);
+      if (!order?.orderId) {
+        createOrder(table, newLines);
+      } else {
+        for (const line of newLines) addLine(table, order.orderId, line);
       }
+      return true;
     },
-    [
-      dispatch,
-      state,
-      user,
-      triggerCreateOrder,
-      triggerCreateOrderItem,
-      setIsRequest,
-      onRefetch,
-    ],
+    [getOrder, createOrder, addLine],
   );
 
   const updateProductQty = useCallback(
@@ -565,173 +462,134 @@ export function useRestaurantActions() {
       table: table_restaurant_tables,
       status: string,
     ) => {
-      try {
-        const activeTableIndex = state.activeTables.findIndex((f) => {
-          return f.tables?.id === table.id;
-        });
-
-        const existingItems = state.activeTables[
-          activeTableIndex
-        ].orders?.items.filter((item) => item.orderDetailId === orderDetailId);
-
-        if (existingItems && existingItems.length === 1) {
-          await triggerDeleteOrderItem({
-            item_id: orderDetailId,
-          });
-        }
-
-        dispatch({
-          type: "REMOVE_PRODUCT",
-          payload: {
-            orderDetailId,
-            table,
-            status,
-          },
-        });
-      } catch (error) {
-        console.error("Error removing product:", error);
-      } finally {
-        setIsRequest(false);
-      }
+      const orderId = getOrder(table.id)?.orderId;
+      if (!orderId) return;
+      applyAndSave(
+        table,
+        [{ type: "REMOVE_PRODUCT", payload: { orderDetailId, table, status } }],
+        {
+          kind: "remove-item",
+          orderId,
+          method: "DELETE",
+          url: `/api/pos/order/${orderId}/remove-item`,
+          body: { item_id: orderDetailId },
+          lineIds: [orderDetailId],
+        },
+      );
     },
-    [dispatch, setIsRequest, state, triggerDeleteOrderItem],
+    [applyAndSave, getOrder],
   );
 
   /**
    * Delete every line of a promotion set from the order in one go (a set is
-   * removed as a whole, never item by item). Returns true when all went.
+   * removed as a whole, never item by item).
    */
   const removePromotionSet = useCallback(
     async (
       orderDetailIds: string[],
       table: table_restaurant_tables,
     ): Promise<boolean> => {
-      setIsRequest(true);
-      try {
-        for (const orderDetailId of orderDetailIds) {
-          const res = await triggerDeleteOrderItem({ item_id: orderDetailId });
-          if (!res?.success) {
-            toast.error("Failed to delete promotion");
-            onRefetch?.();
-            return false;
-          }
-          dispatch({
-            type: "REMOVE_PRODUCT",
-            payload: { orderDetailId, table, status: "" },
-          });
-        }
-        return true;
-      } finally {
-        setIsRequest(false);
-      }
+      for (const id of orderDetailIds) await removeProduct(id, table, "");
+      return true;
     },
-    [dispatch, setIsRequest, triggerDeleteOrderItem, onRefetch],
+    [removeProduct],
   );
 
+  /**
+   * Queued behind the table's other changes. The cart only shows the items as
+   * cooking once the server has confirmed (see useOrderQueue), and the tickets
+   * are printed by order-queue-client.
+   */
   const sendAllToKitchent = useCallback(
     async (table: table_restaurant_tables) => {
-      setIsRequest(true);
-      const currentOrder = state.activeTables.find(
-        (f) => f.tables?.id === table.id,
-      )?.orders;
-
-      if (currentOrder) {
-        const dataToUpdate: UpdateOrderItemStatusItemsInput = [];
-        for (const item of currentOrder.items) {
-          const havePending = item.status
-            ?.filter((f) => f.qty > 0 && f.status === "pending")
-            .reduce((a, b) => a + b.qty, 0);
-          if (havePending) {
-            dataToUpdate.push({
-              fromStatus: "pending",
-              toStatus: "cooking",
-              orderDetailId: item.orderDetailId || "",
-              qty: havePending,
-            });
-          }
-        }
-        const res = await triggerUpdateOrderItemStatus({
-          items: dataToUpdate,
-          directPrint: Printing.isReady(),
-        });
-        if (res.success) {
-          for (const item of currentOrder.items) {
-            const havePending = item.status
-              ?.filter((f) => f.qty > 0 && f.status === "pending")
-              .reduce((a, b) => a + b.qty, 0);
-            if (havePending) {
-              dispatch({
-                type: "UPDATE_PRODUCT_QTY",
-                payload: {
-                  orderDetailId: item.orderDetailId || "",
-                  quantity: item.status?.reduce((a, b) => a + b.qty, 0) || 0,
-                  table: table,
-                  status: "cooking",
-                  quantityStatus: havePending,
-                  statusMode: "convert",
-                },
-              });
-            }
-          }
-          pushKitchenTicketsDirectToPrinter(res.kitchenPrintItems);
-        } else {
-          toast.error("Failed to send items to kitchen");
-        }
+      const order = getOrder(table.id);
+      if (!order?.orderId || orderQueue.has(table.id, "send-to-kitchen")) {
+        return;
       }
+      if (isOffline()) {
+        toast.error(t("queue.kitchenOffline"));
+        return;
+      }
+      const items: UpdateOrderItemStatusItemsInput = order.items.flatMap(
+        (item) => {
+          const qty = (item.status ?? [])
+            .filter((f) => f.qty > 0 && f.status === "pending")
+            .reduce((a, b) => a + b.qty, 0);
+          return qty > 0
+            ? [
+                {
+                  fromStatus: "pending" as const,
+                  toStatus: "cooking" as const,
+                  orderDetailId: item.orderDetailId,
+                  qty,
+                },
+              ]
+            : [];
+        },
+      );
+      if (items.length === 0) return;
 
-      setIsRequest(false);
+      enqueue(table, {
+        kind: "send-to-kitchen",
+        orderId: order.orderId,
+        method: "POST",
+        url: `/api/pos/order/${order.orderId}/update-item-status`,
+        body: { items, directPrint: Printing.isReady() },
+        lineIds: items.map((i) => i.orderDetailId),
+        replay: [],
+      });
     },
-    [dispatch, setIsRequest, triggerUpdateOrderItemStatus, state],
+    [enqueue, getOrder, t],
   );
 
   const serverAllItems = useCallback(
     async (table: table_restaurant_tables) => {
-      setIsRequest(true);
-      const currentOrder = state.activeTables.find(
-        (f) => f.tables?.id === table.id,
-      )?.orders;
-      if (currentOrder) {
-        const dataToUpdate: UpdateOrderItemStatusItemsInput = [];
-        for (const item of currentOrder.items) {
-          const haveCooking = item.status
-            ?.filter((f) => f.qty > 0 && f.status === "cooking")
-            .reduce((a, b) => a + b.qty, 0);
-          if (haveCooking) {
-            dataToUpdate.push({
-              fromStatus: "cooking",
-              toStatus: "served",
-              orderDetailId: item.orderDetailId || "",
-              qty: haveCooking,
-            });
-          }
-        }
-        const res = await triggerUpdateOrderItemStatus(dataToUpdate);
-        if (res.success) {
+      await runOnline(async () => {
+        const currentOrder = state.activeTables.find(
+          (f) => f.tables?.id === table.id,
+        )?.orders;
+        if (currentOrder) {
+          const dataToUpdate: UpdateOrderItemStatusItemsInput = [];
           for (const item of currentOrder.items) {
             const haveCooking = item.status
               ?.filter((f) => f.qty > 0 && f.status === "cooking")
               .reduce((a, b) => a + b.qty, 0);
             if (haveCooking) {
-              dispatch({
-                type: "UPDATE_PRODUCT_QTY",
-                payload: {
-                  orderDetailId: item.orderDetailId || "",
-                  quantity: item.status?.reduce((a, b) => a + b.qty, 0) || 0,
-                  table: table,
-                  status: "served",
-                  quantityStatus: haveCooking,
-                  statusMode: "convert",
-                },
+              dataToUpdate.push({
+                fromStatus: "cooking",
+                toStatus: "served",
+                orderDetailId: item.orderDetailId || "",
+                qty: haveCooking,
               });
             }
           }
-        } else {
-          toast.error("Failed to serve items");
+          const res = await triggerUpdateOrderItemStatus(dataToUpdate);
+          if (res.success) {
+            for (const item of currentOrder.items) {
+              const haveCooking = item.status
+                ?.filter((f) => f.qty > 0 && f.status === "cooking")
+                .reduce((a, b) => a + b.qty, 0);
+              if (haveCooking) {
+                dispatch({
+                  type: "UPDATE_PRODUCT_QTY",
+                  payload: {
+                    orderDetailId: item.orderDetailId || "",
+                    quantity: item.status?.reduce((a, b) => a + b.qty, 0) || 0,
+                    table: table,
+                    status: "served",
+                    quantityStatus: haveCooking,
+                    statusMode: "convert",
+                  },
+                });
+              }
+            }
+          } else {
+            toast.error("Failed to serve items");
+          }
         }
-      }
-      setIsRequest(false);
+      });
     },
-    [dispatch, setIsRequest, state, triggerUpdateOrderItemStatus],
+    [dispatch, runOnline, state, triggerUpdateOrderItemStatus],
   );
 
   const completedProduct = useCallback(
@@ -793,24 +651,26 @@ export function useRestaurantActions() {
         }),
       };
 
-      const checkout = await triggerCheckout(data);
-      if (checkout.success) {
-        dispatch({
-          type: "CHECKOUT",
-          payload: {
-            table,
-            payments,
-          },
-        });
-        setTimeout(() => {
-          setUseSetting(true);
-          setPrintingOrder(id);
-        }, 500);
-      } else {
-        toast.error("Failed to checkout order");
-      }
+      await runOnline(async () => {
+        const checkout = await triggerCheckout(data);
+        if (checkout.success) {
+          dispatch({
+            type: "CHECKOUT",
+            payload: {
+              table,
+              payments,
+            },
+          });
+          setTimeout(() => {
+            setUseSetting(true);
+            setPrintingOrder(id);
+          }, 500);
+        } else {
+          toast.error("Failed to checkout order");
+        }
+      });
     },
-    [dispatch, setPrintingOrder, state, triggerCheckout, setUseSetting],
+    [dispatch, setPrintingOrder, state, triggerCheckout, runOnline, setUseSetting],
   );
 
   const addModifier = useCallback(
@@ -875,33 +735,32 @@ export function useRestaurantActions() {
 
   const onRemoveOrder = useCallback(
     async (table: table_restaurant_tables, orderId?: string) => {
-      setIsRequest(true);
-      const deleteOrderRes = await requestDeleteOrder(
-        orderId ? orderId : current?.orders?.orderId || "",
-      );
-      if (!deleteOrderRes.success) {
-        setIsRequest(false);
-        return;
-      }
-      const res = await requestUpdateTableStatus(table.id, "available");
-      if (res.success) {
-        dispatch({
-          type: "REMOVE_ORDER",
-          payload: { table },
-        });
-        const param = new URLSearchParams(params.toString());
-        param.delete("table");
-        router.push(`${pathname}?${param.toString()}`);
-        onRefetch?.();
-      }
-      setIsRequest(false);
+      await runOnline(async () => {
+        const deleteOrderRes = await requestDeleteOrder(
+          orderId ? orderId : current?.orders?.orderId || "",
+        );
+        if (!deleteOrderRes.success) {
+          return;
+        }
+        const res = await requestUpdateTableStatus(table.id, "available");
+        if (res.success) {
+          dispatch({
+            type: "REMOVE_ORDER",
+            payload: { table },
+          });
+          const param = new URLSearchParams(params.toString());
+          param.delete("table");
+          router.push(`${pathname}?${param.toString()}`);
+          onRefetch?.();
+        }
+      });
     },
     [
       dispatch,
       params,
       pathname,
       router,
-      setIsRequest,
+      runOnline,
       onRefetch,
       current?.orders?.orderId,
     ],
@@ -909,19 +768,19 @@ export function useRestaurantActions() {
 
   const resetTableToAvailable = useCallback(
     async (table: table_restaurant_tables) => {
-      setIsRequest(true);
-      const res = await requestUpdateTableStatus(table.id, "available");
-      if (res.success) {
-        dispatch({
-          type: "RESET_TABLE_TO_AVAILABLE",
-          payload: { table },
-        });
-      } else {
-        toast.error("Failed to reset table status");
-      }
-      setIsRequest(false);
+      await runOnline(async () => {
+        const res = await requestUpdateTableStatus(table.id, "available");
+        if (res.success) {
+          dispatch({
+            type: "RESET_TABLE_TO_AVAILABLE",
+            payload: { table },
+          });
+        } else {
+          toast.error("Failed to reset table status");
+        }
+      });
     },
-    [dispatch, setIsRequest],
+    [dispatch, runOnline],
   );
 
   const transferTable = useCallback(

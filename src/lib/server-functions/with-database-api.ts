@@ -2,6 +2,7 @@ import { Knex } from "knex";
 import { headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import getKnex from "../knex";
+import { isTemporaryDbError } from "./client-action";
 
 export default function withDatabaseApi<
   ParamType = unknown,
@@ -53,6 +54,8 @@ export default function withDatabaseApi<
         {
           success: false,
           error: error instanceof Error ? error.message : "Unknown error",
+          // Tells a device's order queue to keep the action and try again.
+          ...(isTemporaryDbError(error) ? { retryable: true } : {}),
         },
         { status: 500 }
       );

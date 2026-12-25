@@ -14,10 +14,13 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
+import { getTablesRequestedAt } from "@/app/hooks/use-query-table";
+import { orderQueue } from "@/lib/order-queue-client";
+import { useSearchParams } from "next/navigation";
+import { useOrderQueue } from "../hooks/use-order-queue";
 import { PaymentProps } from "../../pos/types/post-types";
 import { RestaurantAction } from "../class/restaurant-action-type";
 import { restaurantReducer } from "./restaurant-reducer";
@@ -61,12 +64,17 @@ export interface RestaurantState {
 type RestaurantContextType =
   | {
       state: RestaurantState;
+      /** The latest state, also right after a dispatch (before re-render). */
+      getState: () => RestaurantState;
       dispatch: React.Dispatch<RestaurantAction>;
       loading: boolean;
       setLoading: (v: boolean) => void;
       printingOrder: string | null;
       setPrintingOrder: (v: string | null) => void;
+      /** An action that must finish before the next one is running. */
       isRequest: boolean;
+      /** Table data is being reloaded in the background; doesn't block taps. */
+      isRefreshing: boolean;
       setIsRequest: (v: boolean) => void;
       onRefetch?: () => void;
       useSetting: boolean;
@@ -88,14 +96,41 @@ export function RestaurantProvider({
   onRefetch?: () => void;
   processing?: boolean;
 }) {
-  const [state, dispatch] = useReducer(restaurantReducer, initialState);
+  const [state, setState] = useState(initialState);
+  // Actions are applied to the ref first, so two quick taps never both work on
+  // the state from before the first one.
+  const stateRef = useRef(state);
+  const getState = useCallback(() => stateRef.current, []);
+  const dispatch = useCallback((action: RestaurantAction) => {
+    stateRef.current = restaurantReducer(stateRef.current, action);
+    setState(stateRef.current);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [isRequest, setIsRequest] = useState(false);
   const [printingOrder, setPrintingOrder] = useState<string | null>(null);
   const [useSetting, setUseSetting] = useState(false);
 
+  // Set when the screen may differ from the server: reload once all is saved.
+  const [refetchNeeded, setRefetchNeeded] = useState(false);
+  const requestRefetch = useCallback(() => setRefetchNeeded(true), []);
+  const queue = useOrderQueue({ dispatch, getState, requestRefetch });
+
   const syncInitialState = useCallback(() => {
+    const since = getTablesRequestedAt();
+    const keepTableIds = initialState.tables
+      .filter((t) => {
+        const local = stateRef.current.activeTables.find(
+          (a) => a.tables?.id === t.id,
+        );
+        return (
+          orderQueue.changedSince(since, t.id, t.order?.orderId) ||
+          orderQueue.changedSince(since, t.id, local?.orders?.orderId)
+        );
+      })
+      .map((t) => t.id);
+    if (keepTableIds.length > 0) setRefetchNeeded(true);
     dispatch({
+      keepTableIds,
       type: "SYNC_STATE",
       payload: {
         tables: initialState.tables,
@@ -106,7 +141,21 @@ export function RestaurantProvider({
         promotionSets: initialState.promotionSets,
       },
     });
-  }, [initialState]);
+  }, [initialState, dispatch]);
+
+  const idle = queue.pending === 0;
+  useEffect(() => {
+    if (!refetchNeeded || !idle || processing) return;
+    const timer = setTimeout(() => {
+      setRefetchNeeded(false);
+      onRefetch?.();
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [refetchNeeded, idle, processing, onRefetch]);
+
+  // Opening the page shows cached tables until the first reload is in. Block
+  // taps until then: quantities are saved as absolute numbers.
+  const [synced, setSynced] = useState(!processing);
 
   // Track previous processing state to detect when request completes
   const prevProcessingRef = useRef(processing);
@@ -119,28 +168,47 @@ export function RestaurantProvider({
     // Only sync when request completes (was processing, now not processing)
     if (wasProcessing && !isNowProcessing) {
       syncInitialState();
+      setSynced(true);
     }
 
     // Update ref for next comparison
     prevProcessingRef.current = processing;
   }, [syncInitialState, processing]);
 
+  // Quantities can't be edited while a send to kitchen is under way: it moves
+  // them from pending to cooking on the server.
+  const tableId = useSearchParams().get("table") ?? "";
+  const sendingToKitchen = queue.isSendingToKitchen(tableId);
+  const blocked = isRequest || !synced || sendingToKitchen;
+
   // Stable value so consumers only re-render when something they read changes
   const value = useMemo(
     () => ({
       state,
+      getState,
       dispatch,
       loading,
       setLoading,
       printingOrder,
       setPrintingOrder,
-      isRequest: isRequest || processing || false,
+      isRequest: blocked,
+      isRefreshing: !!processing,
       setIsRequest,
       onRefetch,
       useSetting,
       setUseSetting,
     }),
-    [state, loading, printingOrder, isRequest, processing, onRefetch, useSetting],
+    [
+      state,
+      getState,
+      dispatch,
+      loading,
+      printingOrder,
+      blocked,
+      processing,
+      onRefetch,
+      useSetting,
+    ],
   );
 
   return (

@@ -109,6 +109,15 @@ export type RestaurantAction =
   | {
       type: "SYNC_STATE";
       payload: Partial<RestaurantState>;
+      /**
+       * Tables changed on this device after the data was requested: their cart
+       * is newer than the payload, so it stays as it is.
+       */
+      keepTableIds?: string[];
+    }
+  | {
+      type: "SET_INVOICE_NO";
+      payload: { orderId: string; invoiceNo: number };
     }
   | {
       type: "ADD_MODIFIER";

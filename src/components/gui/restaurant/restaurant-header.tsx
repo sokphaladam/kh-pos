@@ -29,12 +29,13 @@ import { useCallback, useState } from "react";
 import { useAuthentication } from "../../../../contexts/authentication-context";
 import { ShiftDireactPrint } from "../shift/print/direct-print";
 import { shiftDialog } from "../shift/shift-dialog";
+import { OrderQueueStatus } from "./components/order-queue-status";
 import { useRestaurant } from "./contexts/restaurant-context";
 import { cn } from "@/lib/utils";
 
 export function RestaurantHeader() {
   const { currentShift, mutate, user, logout } = useAuthentication();
-  const { state, onRefetch, isRequest, loading } = useRestaurant();
+  const { state, onRefetch, isRequest, isRefreshing, loading } = useRestaurant();
   const [printShift, setPrintShift] = useState<string | null>(null);
   const route = useRouter();
   const params = useSearchParams();
@@ -90,14 +91,16 @@ export function RestaurantHeader() {
                 Point of Sale
               </h1>
               <p className="text-xs text-muted-foreground">
-                L-POS - Restaurant Management ({currentTable?.orders?.invoiceNo}
-                )
+                L-POS - Restaurant Management
+                {Number(currentTable?.orders?.invoiceNo) > 0 &&
+                  ` (${currentTable?.orders?.invoiceNo})`}
               </p>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
+          <OrderQueueStatus tableId={params.get("table") ?? undefined} />
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -109,7 +112,7 @@ export function RestaurantHeader() {
                 <RefreshCcw
                   className={cn(
                     "h-3.5 w-3.5 sm:h-4 sm:w-4",
-                    isRequest || loading ? "animate-spin" : "",
+                    isRequest || isRefreshing || loading ? "animate-spin" : "",
                   )}
                 />
               </Button>

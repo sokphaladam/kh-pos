@@ -2,6 +2,7 @@ import Cookies from "js-cookie";
 import { getAdminCookies, getCustomerCookies } from "./cookies/cookies";
 import { getDeviceHeaders } from "./device-identity";
 import { isOffline, setOffline } from "./network-status";
+import { beforeOrderRequest } from "./order-queue-client";
 
 const LOGIN_PATH = "/admin/login";
 const UNAUTHORIZED = { success: false, error: "Unauthorized" };
@@ -60,11 +61,31 @@ export async function requestDatabase<ResponseType = unknown>(
   method: "GET" | "POST" | "DELETE" | "PUT" = "GET",
   body?: unknown,
   callBy: "ADMIN" | "CUSTOMER" = "ADMIN",
+  /** Only set by the order queue: this request *is* a queued action. */
+  queued?: { actionId: string; timeout: number },
 ): Promise<ResponseType> {
-  if (isOffline() || !navigator.onLine) {
+  // The queue also sends while flagged offline: that is how it finds out that
+  // the connection is back.
+  if (!queued && (isOffline() || !navigator.onLine)) {
     setOffline(true);
     throw new Error("No internet connection");
   }
+
+  const done = queued ? undefined : await beforeOrderRequest(url, method);
+  try {
+    return await sendRequest<ResponseType>(url, method, body, callBy, queued);
+  } finally {
+    done?.();
+  }
+}
+
+async function sendRequest<ResponseType>(
+  url: string,
+  method: "GET" | "POST" | "DELETE" | "PUT",
+  body: unknown,
+  callBy: "ADMIN" | "CUSTOMER",
+  queued?: { actionId: string; timeout: number },
+): Promise<ResponseType> {
 
   const cookie = callBy === "ADMIN" ? getAdminCookies() : getCustomerCookies();
   const token: string = cookie?.token || "";
@@ -93,8 +114,10 @@ export async function requestDatabase<ResponseType = unknown>(
       "Content-Type": method !== "GET" ? "application/json" : "",
       Authorization: `Bearer ${token}`,
       ...getDeviceHeaders(),
+      ...(queued ? { "x-action-id": queued.actionId } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: queued ? AbortSignal.timeout(queued.timeout) : undefined,
   });
 
   // Token revoked/deleted mid-session.

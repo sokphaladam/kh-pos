@@ -3,6 +3,7 @@ export * from "./tables/table_backlog_orders";
 export * from "./tables/table_bind_user";
 export * from "./tables/table_cinema_hall";
 export * from "./tables/table_cinema_seat";
+export * from "./tables/table_client_action";
 export * from "./tables/table_customer";
 export * from "./tables/table_customer_order";
 export * from "./tables/table_customer_order_detail";

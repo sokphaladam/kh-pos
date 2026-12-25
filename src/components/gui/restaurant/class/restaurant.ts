@@ -421,6 +421,23 @@ export class RestaurantaAction {
       barcode: product.barcode,
       modiferAmount: "0",
       productVariant: product,
+      // The server adds this row when it saves the line (applyVariantDiscountLogs);
+      // have it from the start so the cart shows the right price at once.
+      discounts:
+        product.discountType && Number(product.discountValue ?? 0) > 0
+          ? [
+              {
+                id: `variant:${orderItemId}`,
+                discountId: "variant",
+                orderDetailId: orderItemId,
+                amount: 0,
+                name: "Variant Discount",
+                discountType: product.discountType,
+                value: Number(product.discountValue),
+                isManualDiscount: false,
+              },
+            ]
+          : undefined,
       status: [
         { orderItemId, qty: product.quantity, status: "pending" },
         { orderItemId, qty: 0, status: "cooking" },
@@ -558,6 +575,44 @@ export class RestaurantaAction {
   }
 
   // Action Handler Methods
+  public static handleSyncState(
+    draft: Draft<RestaurantState>,
+    payload: Partial<RestaurantState>,
+    keepTableIds: string[] = [],
+  ): void {
+    const next = { ...payload };
+    if (keepTableIds.length > 0) {
+      const keep = new Set(keepTableIds);
+      const localTables = new Map(draft.tables.map((t) => [t.id, t]));
+      next.tables = payload.tables?.map((t) =>
+        keep.has(t.id) ? ((localTables.get(t.id) as typeof t) ?? t) : t,
+      );
+      const isKept = (a: { tables?: table_restaurant_tables }) =>
+        !!a.tables && keep.has(a.tables.id);
+      next.activeTables = [
+        ...(payload.activeTables ?? []).filter((a) => !isKept(a)),
+        ...(draft.activeTables.filter(isKept) as RestaurantState["activeTables"]),
+      ];
+    }
+    Object.assign(draft, next);
+  }
+
+  public static handleSetInvoiceNo(
+    draft: Draft<RestaurantState>,
+    payload: { orderId: string; invoiceNo: number },
+  ): void {
+    for (const active of draft.activeTables) {
+      if (active.orders?.orderId === payload.orderId) {
+        active.orders.invoiceNo = payload.invoiceNo;
+      }
+    }
+    for (const table of draft.tables) {
+      if (table.order?.orderId === payload.orderId) {
+        table.order.invoiceNo = payload.invoiceNo;
+      }
+    }
+  }
+
   public static handleSelectTable(
     draft: Draft<RestaurantState>,
     payload: {
