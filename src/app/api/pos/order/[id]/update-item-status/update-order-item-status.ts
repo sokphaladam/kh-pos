@@ -1,5 +1,5 @@
 import { OrderService } from "@/classes/order";
-import { KitchenPrintItem, OrderStatusService } from "@/classes/order-status";
+import { type KitchenPrintItem, OrderStatusService } from "@/classes/order-status";
 import withAuthApi from "@/lib/server-functions/with-auth-api";
 import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -67,17 +67,11 @@ export const updateOrderItemStatusAPI = withAuthApi<
   const directPrint = !Array.isArray(parsed) && !!parsed.directPrint;
 
   const update = new OrderStatusService(db, userAuth.admin!);
-  const kitchenPrintItems: KitchenPrintItem[] = [];
-  for (const item of input) {
-    const printed = await update.updateOrderItemStatusUsingActualStatus(
-      item.orderDetailId,
-      item.qty,
-      item.fromStatus,
-      item.toStatus,
-      directPrint
-    );
-    if (printed) kitchenPrintItems.push(printed);
-  }
+  const kitchenPrintItems = await update.moveOrderItemsStatus(
+    id,
+    input,
+    directPrint
+  );
 
   return NextResponse.json(
     { success: true, kitchenPrintItems },

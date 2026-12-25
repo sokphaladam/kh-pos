@@ -1,5 +1,8 @@
 import { OrderItemStatusType } from "@/dataloader/order-status-item.loader";
-import { table_order_item_status } from "@/generated/tables";
+import {
+  table_customer_order_detail,
+  table_order_item_status,
+} from "@/generated/tables";
 import { Formatter } from "@/lib/formatter";
 import { UserInfo } from "@/lib/server-functions/get-auth-from-token";
 import { Knex } from "knex";
@@ -19,6 +22,13 @@ export interface KitchenPrintItem {
   id: number | string | null;
   content: unknown;
   printer_info: unknown;
+}
+
+export interface OrderItemStatusMove {
+  orderDetailId: string;
+  qty: number;
+  fromStatus: "pending" | "cooking";
+  toStatus: "cooking" | "served";
 }
 
 export class OrderStatusService {
@@ -48,78 +58,162 @@ export class OrderStatusService {
     });
   }
 
-  async updateOrderItemStatusUsingActualStatus(
-    orderDetailId: string,
-    qty: number,
-    fromStatus: "pending" | "cooking",
-    toStatus: "cooking" | "served",
+  /**
+   * Move quantities of an order's lines to their next status ("send to
+   * kitchen", "serve") in one transaction: either every line moves or none.
+   * Returns the kitchen tickets of the lines that went to "cooking".
+   *
+   * The order is re-priced once for the whole batch. Moving a status doesn't
+   * change a price by itself, but add-item skips the order-wide pass when the
+   * branch has no promotion set (see refreshOrderPromotions), so this is where
+   * new lines get the order-level and member discounts.
+   */
+  async moveOrderItemsStatus(
+    orderId: string,
+    moves: OrderItemStatusMove[],
     directPrint = false,
-  ) {
-    if (fromStatus === toStatus)
-      throw new Error("Cannot change to the same status");
-    if (fromStatus === "pending" && toStatus === "served")
-      throw new Error("Cannot change directly from pending to served");
+    _retries = 3,
+  ): Promise<KitchenPrintItem[]> {
+    for (const { fromStatus, toStatus } of moves) {
+      if (fromStatus === toStatus)
+        throw new Error("Cannot change to the same status");
+      if (fromStatus === "pending" && toStatus === "served")
+        throw new Error("Cannot change directly from pending to served");
+    }
 
-    return this.tx.transaction<KitchenPrintItem | undefined>(async (trx) => {
-      // check if there is available order item with status fromStatus
-      const exists = await trx
-        .table<table_order_item_status>("order_item_status")
-        .where({ order_item_id: orderDetailId, status: fromStatus })
-        .where("qty", ">=", qty)
-        .first();
-
-      const printKitchenService = new PrintToKitchenService(trx, this.user);
-
-      if (!exists) {
-        throw new Error(
-          "The order item is not in pending status or insufficient quantity",
+    try {
+      return await this.tx.transaction((trx) =>
+        this.moveInTransaction(trx, orderId, moves, directPrint),
+      );
+    } catch (err) {
+      // MySQL deadlock: everything was rolled back, so the batch can be re-run.
+      if (_retries > 0 && (err as { errno?: number })?.errno === 1213) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 50 + Math.random() * 100),
         );
-      }
-
-      // add or update order items with destination status
-      await trx("order_item_status")
-        .insert({
-          order_item_id: orderDetailId,
-          status: toStatus,
-          qty,
-          created_at: Formatter.getNowDateTime(),
-          created_by: this.user.id,
-        })
-        .onConflict(["order_item_id", "status"])
-        .merge({
-          qty: trx.raw("order_item_status.qty + :qty", { qty }),
-          created_at: Formatter.getNowDateTime(),
-          created_by: this.user.id,
-        });
-
-      // decrement the quantity from the source status
-      await trx("order_item_status")
-        .where({ order_item_id: orderDetailId, status: fromStatus })
-        .decrement("qty", qty)
-        .update({
-          created_at: Formatter.getNowDateTime(),
-          created_by: this.user.id,
-        });
-
-      await updateOrderItemQty(orderDetailId, trx);
-
-      if (fromStatus === "pending" && toStatus === "cooking") {
-        const printed = await printKitchenService.printOrderToKitchen(
-          orderDetailId,
-          qty,
-          false,
+        return this.moveOrderItemsStatus(
+          orderId,
+          moves,
           directPrint,
+          _retries - 1,
         );
-        if (printed) {
-          return {
-            id: printed.queueId,
-            content: printed.content,
-            printer_info: printed.printerInfo,
-          };
-        }
       }
-      return undefined;
-    });
+      throw err;
+    }
+  }
+
+  private async moveInTransaction(
+    trx: Knex,
+    orderId: string,
+    moves: OrderItemStatusMove[],
+    directPrint: boolean,
+  ): Promise<KitchenPrintItem[]> {
+    const itemIds = [...new Set(moves.map((m) => m.orderDetailId))];
+
+    // Lock the status rows first, so two devices sending the same order can't
+    // both move (and print) the same quantity.
+    const statusRows: table_order_item_status[] = await trx
+      .table<table_order_item_status>("order_item_status")
+      .whereIn("order_item_id", itemIds)
+      .forUpdate();
+    const orderItems: table_customer_order_detail[] = await trx
+      .table<table_customer_order_detail>("customer_order_detail")
+      .where({ order_id: orderId })
+      .whereIn("order_detail_id", itemIds);
+    const itemById = new Map(orderItems.map((i) => [i.order_detail_id, i]));
+
+    const keyOf = (itemId: string, status: string) => `${itemId}|${status}`;
+    const qtyByKey = new Map(
+      statusRows.map((r) => [
+        keyOf(r.order_item_id, r.status),
+        Number(r.qty || 0),
+      ]),
+    );
+
+    const now = Formatter.getNowDateTime();
+    const changed = new Map<string, table_order_item_status>();
+    const setQty = (
+      itemId: string,
+      status: table_order_item_status["status"],
+      qty: number,
+    ) => {
+      const key = keyOf(itemId, status);
+      qtyByKey.set(key, qty);
+      changed.set(key, {
+        order_item_id: itemId,
+        status,
+        qty,
+        created_at: now,
+        created_by: this.user.id,
+      });
+    };
+
+    for (const { orderDetailId, fromStatus, toStatus, qty } of moves) {
+      if (!itemById.has(orderDetailId)) throw new Error("Order item not found");
+      const available = qtyByKey.get(keyOf(orderDetailId, fromStatus)) ?? 0;
+      if (available < qty) {
+        throw new Error(
+          `The order item is not in ${fromStatus} status or insufficient quantity`,
+        );
+      }
+      setQty(orderDetailId, fromStatus, available - qty);
+      setQty(
+        orderDetailId,
+        toStatus,
+        (qtyByKey.get(keyOf(orderDetailId, toStatus)) ?? 0) + qty,
+      );
+    }
+
+    await trx("order_item_status")
+      .insert([...changed.values()])
+      .onConflict(["order_item_id", "status"])
+      .merge(["qty", "created_at", "created_by"]);
+
+    // The line qty is the sum of its statuses; a move keeps that sum, so this
+    // only writes when the two had drifted apart.
+    for (const item of orderItems) {
+      let total = 0;
+      for (const [key, qty] of qtyByKey) {
+        if (key.startsWith(`${item.order_detail_id}|`)) total += qty;
+      }
+      if (Number(item.qty || 0) !== total) {
+        await updateOrderDetail(item.order_detail_id, { qty: total }, trx);
+        item.qty = total;
+      }
+    }
+
+    await recalculateCustomerOrder({ ...orderItems[0] }, trx);
+
+    const toKitchen = moves.filter(
+      (m) => m.fromStatus === "pending" && m.toStatus === "cooking",
+    );
+    if (toKitchen.length === 0) return [];
+
+    const printService = new PrintToKitchenService(trx, this.user);
+    await printService.preloadVariants(
+      toKitchen
+        .map((m) => itemById.get(m.orderDetailId)?.variant_id)
+        .filter((id): id is string => !!id),
+    );
+
+    const tickets: KitchenPrintItem[] = [];
+    for (const { orderDetailId, qty } of toKitchen) {
+      const printed = await printService.printOrderToKitchen(
+        orderDetailId,
+        qty,
+        false,
+        directPrint,
+        itemById.get(orderDetailId),
+      );
+      if (printed) {
+        tickets.push({
+          id: printed.queueId,
+          content: printed.content,
+          printer_info: printed.printerInfo,
+        });
+      }
+    }
+    return tickets;
   }
 }
 

@@ -2,6 +2,7 @@
 import { LoaderFactory } from "@/dataloader/loader-factory";
 import {
   table_customer_order,
+  table_customer_order_detail,
   table_order_detail_modifier,
   table_print_queue,
   table_product,
@@ -37,6 +38,36 @@ export class PrintToKitchenService {
     protected tx: Knex,
     protected user: UserInfo,
   ) {}
+
+  // Reads shared by the tickets of one batch (order, table, settings, ...).
+  // An instance lives for a single request, so nothing here goes stale.
+  private memo = new Map<string, Promise<unknown>>();
+
+  private once<T>(key: string, load: () => Promise<T>): Promise<T> {
+    let value = this.memo.get(key) as Promise<T> | undefined;
+    if (!value) {
+      value = load();
+      this.memo.set(key, value);
+    }
+    return value;
+  }
+
+  private variantLoader?: ReturnType<
+    typeof LoaderFactory.productVariantByIdLoader
+  >;
+
+  private getVariantLoader() {
+    this.variantLoader ??= LoaderFactory.productVariantByIdLoader(
+      this.tx,
+      this.user.currentWarehouseId!,
+    );
+    return this.variantLoader;
+  }
+
+  /** Load the products of a batch of tickets in one go. */
+  async preloadVariants(variantIds: string[]) {
+    await this.getVariantLoader().loadMany([...new Set(variantIds)]);
+  }
 
   async printTestContent(receiptCount: number) {
     const setting = await this.tx
@@ -241,13 +272,15 @@ export class PrintToKitchenService {
       warehouse_id?: string | null;
     }[],
   ) {
-    const setting = await this.tx
-      .table("setting")
-      .where({
-        option: "TYPE_POS",
-        warehouse: this.user.currentWarehouseId,
-      })
-      .first();
+    const setting = await this.once("setting:TYPE_POS", async () =>
+      this.tx
+        .table("setting")
+        .where({
+          option: "TYPE_POS",
+          warehouse: this.user.currentWarehouseId,
+        })
+        .first(),
+    );
 
     const type_pos_setting = setting
       ? JSON.parse(setting.value || '{ "system_type": "", enviroment: "" }')
@@ -282,37 +315,46 @@ export class PrintToKitchenService {
     qty: number,
     reprint = false,
     directPrint = false,
+    /** The order line, when the caller already loaded it. */
+    preloadedItem?: table_customer_order_detail,
   ) {
-    const orderItem = await getOrderDetail(orderItemId, this.tx);
+    const orderItem =
+      preloadedItem ?? (await getOrderDetail(orderItemId, this.tx));
     if (!orderItem?.variant_id)
       throw new Error("Order item variant ID not found");
 
-    const order: table_customer_order = await this.tx
-      .table("customer_order")
-      .where("order_id", orderItem?.order_id)
-      .first();
+    const order: table_customer_order = await this.once(
+      `order:${orderItem.order_id}`,
+      async () =>
+        this.tx
+          .table("customer_order")
+          .where("order_id", orderItem.order_id)
+          .first(),
+    );
     const printer = await getPrinterInfo(
       orderItem?.variant_id,
       this.tx,
       this.user,
+      () =>
+        this.once("setting:PRINT_SERVER", () =>
+          getPrintServerSetting(this.tx, this.user),
+        ),
     );
     if (!printer) return;
 
-    const variantLoader = LoaderFactory.productVariantByIdLoader(
-      this.tx,
-      this.user.currentWarehouseId!,
-    );
-
-    const productVariant = await variantLoader.load(
+    const productVariant = await this.getVariantLoader().load(
       orderItem?.variant_id || "",
     );
 
     const modifiers = await getOrderDetailModifiers(orderItemId, this.tx);
-    const table = await getTableDetails(orderItem.order_id!, this.tx);
-    const orderByUser = await this.tx
-      .table("user")
-      .where("id", orderItem.created_by)
-      .first();
+    const table = await this.once(`table:${orderItem.order_id}`, () =>
+      getTableDetails(orderItem.order_id!, this.tx),
+    );
+    const orderByUser = await this.once(
+      `user:${orderItem.created_by}`,
+      async () =>
+        this.tx.table("user").where("id", orderItem.created_by).first(),
+    );
     const contentToPrint: Record<string, unknown>[] = [
       {
         type: "image",
@@ -414,11 +456,14 @@ export class PrintToKitchenService {
       }
     }
 
-    const existingQueue = await this.tx
-      .table("print_kitchen_log")
-      .where("order_detail_id", orderItemId);
+    const existingQueue = reprint
+      ? await this.tx
+          .table("print_kitchen_log")
+          .where("order_detail_id", orderItemId)
+          .select("order_detail_id")
+      : [];
 
-    if (existingQueue.length > 0 && !!reprint) {
+    if (existingQueue.length > 0) {
       contentToPrint.push({
         type: "text",
         value: `***** Resend to Kitchen By ${this.user.fullname} (${existingQueue.length}) *****`,
@@ -502,6 +547,7 @@ async function getPrinterInfo(
   productVariantId: string,
   tx: Knex,
   user: UserInfo,
+  getPrintServer: () => Promise<table_setting | undefined>,
 ) {
   const variantPrinter: table_warehouse_variant_printer | undefined = await tx
     .table<table_warehouse_variant_printer>("warehouse_variant_printer")
@@ -512,7 +558,10 @@ async function getPrinterInfo(
     .first();
 
   if (variantPrinter) {
-    const printer = await getPrinterById(variantPrinter.printer_id, tx, user);
+    const printer = await getPrinterById(
+      variantPrinter.printer_id,
+      getPrintServer,
+    );
     if (printer) return printer;
   }
 
@@ -551,23 +600,33 @@ async function getPrinterInfo(
 
   for (const row of rows) {
     if (row.printer) {
-      const printer = await getPrinterById(row.printer, tx, user);
+      const printer = await getPrinterById(row.printer, getPrintServer);
       if (printer) return printer;
     }
   }
   return null;
 }
 
-async function getPrinterById(printerId: string, tx: Knex, user?: UserInfo) {
-  const printerSettings = await tx
+async function getPrintServerSetting(
+  tx: Knex,
+  user: UserInfo,
+): Promise<table_setting | undefined> {
+  return await tx
     .table<table_setting>("setting")
     .where({
       option: "PRINT_SERVER",
-      warehouse: user?.currentWarehouseId,
+      warehouse: user.currentWarehouseId,
     })
     .first();
+}
+
+async function getPrinterById(
+  printerId: string,
+  getPrintServer: () => Promise<table_setting | undefined>,
+) {
+  const printerSettings = await getPrintServer();
   try {
-    const printerValues: Printers = JSON.parse(printerSettings.value);
+    const printerValues: Printers = JSON.parse(printerSettings!.value!);
     const { printers, print_server_ip } = printerValues;
     const foundPrinter = printers.find((d) => d.id === printerId);
     if (foundPrinter) {
