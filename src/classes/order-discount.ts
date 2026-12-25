@@ -3,6 +3,7 @@ import {
   table_customer_order_detail,
   table_discount,
   table_discount_log,
+  table_order_detail_modifier,
 } from "@/generated/tables";
 import { Formatter } from "@/lib/formatter";
 import { generateId } from "@/lib/generate-id";
@@ -334,6 +335,8 @@ export async function applyDiscountToOrderItem(
    * `> 0` = discount that many units.
    */
   variantUnitCap?: number,
+  /** This line's discount rows when the caller already loaded them in bulk. */
+  preloaded?: table_discount_log[],
 ) {
   // order item amount
   let orderItemAmount = Number(orderItem.total_amount || 0);
@@ -342,10 +345,9 @@ export async function applyDiscountToOrderItem(
   let totalDiscount = Number(orderItem.discount_amount || 0);
 
   // get existing discounts
-  const existingDiscounts = await getDiscountLogByOrderDetailId(
-    orderItem.order_detail_id,
-    knex,
-  );
+  const existingDiscounts =
+    preloaded ??
+    (await getDiscountLogByOrderDetailId(orderItem.order_detail_id, knex));
 
   // Apply order: promotion sets first (they price whole units, e.g. "2 beers
   // free"), then auto/product discounts (variant menu discount, applied
@@ -375,7 +377,7 @@ export async function applyDiscountToOrderItem(
         ? variantMaxQtyFromRules(rules)
         : undefined;
 
-  await knex.transaction(async (trx) => {
+  const applyAll = async (trx: Knex) => {
     for (const discount of existingDiscounts) {
       // Auto order-level threshold discount. Owned entirely by
       // recalculateOrderLevelDiscount, which rebuilds each line from gross and
@@ -423,12 +425,14 @@ export async function applyDiscountToOrderItem(
         );
         totalDiscount += discountValue;
         orderItemAmount -= discountValue;
-        await updateDiscountLog(
-          discount.id!,
-          discount.order_detail_id!,
-          { discount_amount: String(discountValue) },
-          trx,
-        );
+        if (Number(discount.discount_amount ?? NaN) !== discountValue) {
+          await updateDiscountLog(
+            discount.id!,
+            discount.order_detail_id!,
+            { discount_amount: String(discountValue) },
+            trx,
+          );
+        }
         continue;
       }
 
@@ -477,7 +481,10 @@ export async function applyDiscountToOrderItem(
         }
       }
     }
-  });
+  };
+  // Already inside the caller's transaction: skip the extra savepoint.
+  if (knex.isTransaction) await applyAll(knex);
+  else await knex.transaction(applyAll);
 
   if (orderItemAmount < 0) orderItemAmount = 0;
   orderItem.discount_amount = totalDiscount.toString();
@@ -643,6 +650,26 @@ export async function recalculateOrderLevelDiscount(
   // order-level slice — applyDiscountToOrderItem skips it) so we get a clean
   // "net before order discount" and the line-discount total for every line,
   // regardless of how other discount types store their amounts.
+  // Modifiers and discount rows are loaded once for the whole order (after
+  // syncPromotionSetLogs, which may have changed them), not once per line.
+  const lineIds = lines.map((l) => l.order_detail_id!);
+  const modifiersByLine = groupByLine(
+    (await trx
+      .table<table_order_detail_modifier>("order_detail_modifier")
+      .whereIn("order_detail_id", lineIds)) as table_order_detail_modifier[],
+  );
+  const discountsByLine = groupByLine(
+    (await trx
+      .table<table_discount_log>("discount_log")
+      .whereIn("order_detail_id", lineIds)
+      .orderBy("created_at")) as table_discount_log[],
+  );
+  const stored = lines.map((l) => ({
+    discount_amount: l.discount_amount,
+    total_amount: l.total_amount,
+    modifer_amount: l.modifer_amount,
+  }));
+
   const netBeforeOrder: number[] = [];
   const lineDiscountOnly: number[] = [];
   let totalQty = 0;
@@ -652,12 +679,17 @@ export async function recalculateOrderLevelDiscount(
     );
     line.discount_amount = "0";
     line.modifer_amount = "0";
-    await applyModifierToOrderItem(line, trx);
+    await applyModifierToOrderItem(
+      line,
+      trx,
+      modifiersByLine.get(line.order_detail_id!) ?? [],
+    );
     await applyDiscountToOrderItem(
       line,
       trx,
       rules,
       unitCapByLine.get(line.order_detail_id!),
+      discountsByLine.get(line.order_detail_id!) ?? [],
     );
     netBeforeOrder.push(Math.max(0, Number(line.total_amount || 0)));
     lineDiscountOnly.push(Number(line.discount_amount || 0));
@@ -746,18 +778,31 @@ export async function recalculateOrderLevelDiscount(
       },
     );
 
-    await updateOrderDetail(
-      line.order_detail_id!,
-      {
-        discount_amount: String(lineDiscountOnly[i] + share + customerShare),
-        total_amount: String(Math.max(0, afterOrder[i] - customerShare)),
-        modifer_amount: line.modifer_amount,
-      },
-      trx,
+    const next = {
+      discount_amount: String(lineDiscountOnly[i] + share + customerShare),
+      total_amount: String(Math.max(0, afterOrder[i] - customerShare)),
+      modifer_amount: line.modifer_amount,
+    };
+    // Most lines don't change when one line is edited; don't rewrite those.
+    const changed = (Object.keys(next) as (keyof typeof next)[]).some(
+      (k) => Number(stored[i][k] ?? NaN) !== Number(next[k]),
     );
+    if (changed) await updateOrderDetail(line.order_detail_id!, next, trx);
   }
 
   await updateOrderTotalAmount(orderId, trx);
+}
+
+/** Group rows by `order_detail_id`, keeping their order. */
+function groupByLine<T extends { order_detail_id: string | null }>(rows: T[]) {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.order_detail_id ?? "";
+    const list = map.get(key);
+    if (list) list.push(row);
+    else map.set(key, [row]);
+  }
+  return map;
 }
 
 /**

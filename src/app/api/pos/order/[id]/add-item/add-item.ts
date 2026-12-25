@@ -1,3 +1,4 @@
+import { runClientAction } from "@/lib/server-functions/client-action";
 import withAuthApi from "@/lib/server-functions/with-auth-api";
 import { NextResponse } from "next/server";
 import { OrderService } from "@/classes/order";
@@ -20,33 +21,40 @@ export const inputOrderItemSchema = z.object({
         seatId: z.string(),
         price: z.number(),
         code: z.string().optional(),
-      })
+      }),
     )
     .optional(),
 });
 
 export const addOrderItem = withAuthApi<{ id: string }>(
-  async ({ db, body, params, userAuth }) => {
+  async ({ db, req, body, params, userAuth }) => {
     const input = inputOrderItemSchema.parse(body);
 
-    const order = new OrderService(db);
+    const user = userAuth.admin! || {
+      ...userAuth.customer!,
+      currentWarehouseId: userAuth.customer!.warehouseId,
+    };
 
-    const isCompleted = await order.checkOrderCompleted(params?.id || "");
+    const res = await runClientAction(
+      db,
+      req,
+      "add-item",
+      user.id,
+      async (trx) => {
+        const order = new OrderService(trx);
 
-    if (isCompleted) {
-      throw new Error("Order already checkout");
-    }
+        const isCompleted = await order.checkOrderCompleted(params?.id || "");
 
-    const res = await order.addOrderItem(
-      params?.id || "",
-      input,
-      userAuth.admin! || {
-        ...userAuth.customer!,
-        currentWarehouseId: userAuth.customer!.warehouseId,
-      }
+        if (isCompleted) {
+          throw new Error("Order already checkout");
+        }
+
+        return order.addOrderItem(params?.id || "", input, user);
+      },
+      { lockOrderId: params?.id || "" },
     );
 
     return NextResponse.json({ success: true, result: res }, { status: 200 });
   },
-  ["ADMIN", "CUSTOMER"]
+  ["ADMIN", "CUSTOMER"],
 );

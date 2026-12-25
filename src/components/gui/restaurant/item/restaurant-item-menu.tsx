@@ -4,10 +4,8 @@ import { table_restaurant_tables } from "@/generated/tables";
 import { WithLayoutPermissionProps } from "@/hoc/with-layout-permission";
 import { cn } from "@/lib/utils";
 import { RestaurantOrderItem } from "../contexts/restaurant-context";
-import {
-  pushKitchenTicketsDirectToPrinter,
-  useRestaurantActions,
-} from "../hooks/use-restaurant-actions";
+import { pushKitchenTicketsDirectToPrinter } from "@/lib/kitchen-ticket-print";
+import { useRestaurantActions } from "../hooks/use-restaurant-actions";
 import { useMutationPrintToKitchen } from "@/app/hooks/use-query-order-update-status-item";
 import { Printing } from "@/classes/cinema/printing";
 import { toast } from "sonner";

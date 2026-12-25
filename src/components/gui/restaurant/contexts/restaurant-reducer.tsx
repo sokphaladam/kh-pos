@@ -71,7 +71,14 @@ export function restaurantReducer(
         break;
       case "SYNC_STATE":
         // Sync external data changes (from SWR revalidation)
-        Object.assign(draft, action.payload);
+        RestaurantaAction.handleSyncState(
+          draft,
+          action.payload,
+          action.keepTableIds,
+        );
+        break;
+      case "SET_INVOICE_NO":
+        RestaurantaAction.handleSetInvoiceNo(draft, action.payload);
         break;
       case "SET_FOOD_DELIVERY":
         RestaurantaAction.handleSetFoodDelivery(draft, action.payload);

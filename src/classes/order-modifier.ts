@@ -161,12 +161,12 @@ async function addOrderDetailModifier(
 
 export async function applyModifierToOrderItem(
   orderItem: table_customer_order_detail,
-  knex: Knex
+  knex: Knex,
+  /** This line's modifiers when the caller already loaded them in bulk. */
+  preloaded?: table_order_detail_modifier[]
 ) {
-  const appliedModifiers = await getAppliedModifiers(
-    orderItem.order_detail_id,
-    knex
-  );
+  const appliedModifiers =
+    preloaded ?? (await getAppliedModifiers(orderItem.order_detail_id, knex));
   const totalModifierAmount = appliedModifiers.reduce((acc, modifier) => {
     return acc + parseFloat(modifier.price || "0") * (orderItem.qty || 1);
   }, 0);

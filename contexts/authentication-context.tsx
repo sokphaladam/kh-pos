@@ -1,4 +1,7 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+import { orderQueue } from "@/lib/order-queue-client";
 import { ShiftType } from "@/app/api/shift/route";
 import { useQueryShift } from "@/app/hooks/use-query-shift";
 import { Setting, useQuerySetting } from "@/app/hooks/use-setting";
@@ -70,11 +73,19 @@ export const AuthenticationProvider = ({
   } = useQueryShift(currentUser?.id, 30, 0);
   const setting = useQuerySetting();
 
+  const tRestaurant = useTranslations("restaurant");
   const onLogout = useCallback(() => {
+    // The next user may be in another branch: don't leave orders behind.
+    const unsent = orderQueue.count();
+    if (unsent > 0) {
+      orderQueue.retryNow();
+      toast.error(tRestaurant("queue.logoutPending", { count: unsent }));
+      return;
+    }
     Cookies.remove("session", { path: "/" });
     setIsAuthenticated(false);
     safeNavigate("/");
-  }, []);
+  }, [tRestaurant]);
 
   useEffect(() => {
     if (user) {

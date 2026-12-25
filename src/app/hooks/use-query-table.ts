@@ -5,6 +5,7 @@ import { requestDatabase } from "@/lib/api";
 import { ResponseType } from "@/lib/types";
 import { RestaurantTable } from "../api/table/table-create";
 import { RestaurantUpdateTable } from "../api/table/table-update";
+import useSWR from "swr";
 import { useGenericMutation, useGenericSWR } from "./use-generic";
 
 export interface table_with_order extends table_restaurant_tables {
@@ -32,8 +33,23 @@ export function useMutationDeleteTable() {
   );
 }
 
+let tablesRequestedAt = 0;
+
+/** When the table list now in the cache was requested (ms since epoch). */
+export function getTablesRequestedAt() {
+  return tablesRequestedAt;
+}
+
+async function fetchTables(url: string) {
+  const startedAt = Date.now();
+  const res =
+    await requestDatabase<ResponseType<table_with_order[]>>(url);
+  tablesRequestedAt = Math.max(tablesRequestedAt, startedAt);
+  return res;
+}
+
 export function useQueryTable(autoRefresh: boolean = true) {
-  return useGenericSWR<ResponseType<table_with_order[]>>("/api/table", {
+  return useSWR<ResponseType<table_with_order[]>>("/api/table", fetchTables, {
     revalidateOnFocus: true, // Auto-refetch on window focus
     revalidateOnReconnect: true, // Auto-refetch on network reconnect
     dedupingInterval: 2000, // Data is fresh for 2 seconds, then becomes stale

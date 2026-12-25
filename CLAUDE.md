@@ -76,5 +76,8 @@ Discounts are applied in this order: promo → variant/campaign → manual → o
 ### Restaurant POS state
 
 `src/components/gui/restaurant/contexts` holds a `useReducer` + immer store (`RestaurantState`), initialised by `restaurant-layout.tsx` from SWR data.
-- Mutations call the API first, then dispatch actions handled by static methods on `RestaurantaAction`.
-- `SYNC_STATE` re-syncs from server data when the table query finishes revalidating. Add new server-derived state fields to that payload in `restaurant-context.tsx`.
+- Cart taps (pick table, add, quantity, remove, promotion set) dispatch first, then put the API call in the device queue (`src/lib/order-queue.ts`, browser wiring in `order-queue-client.ts`). It sends one action at a time per table, keeps unsent ones in IndexedDB and retries. Use `getState()` rather than `state` in these handlers, so quick taps never work on an old cart.
+- Send to kitchen goes through the same queue, but the cart changes only after the server confirms. Everything else (checkout, transfer, discounts, member, delete order) is online only: `requestDatabase` first waits until the order's queue is saved (`beforeOrderRequest`) and fails if it can't be.
+- Queued calls carry an `x-action-id`. Their routes must run inside `runClientAction` (`src/lib/server-functions/client-action.ts`, table `client_action`), which applies each id once and locks the order row, so re-sending and simultaneous edits are safe.
+- A new order has an `orderId` made on the device; its `invoiceNo` arrives later. Check `orderId` to know whether a table has an order.
+- `SYNC_STATE` re-syncs from server data when the table query finishes revalidating, except for tables changed on this device after that data was requested. Add new server-derived state fields to that payload in `restaurant-context.tsx`.

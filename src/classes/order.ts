@@ -24,6 +24,7 @@ import { getOrderDiscountRules } from "@/lib/order-discount-rules";
 import { PromotionSetService } from "./promotion-set";
 import { attachPromotionGroups } from "./order-promotion-groups";
 import { promotionAutoApplyFor } from "@/lib/promotion-set";
+import { InvoiceNumberService } from "./invoice-number";
 import { applyModifierToOrderItem } from "./order-modifier";
 import { OrderReturn } from "./order-return";
 import { Payment, PaymentService } from "./payment";
@@ -50,7 +51,10 @@ interface CreateOrderOptionItem {
 
 interface CreateOrderOption {
   items: CreateOrderOptionItem[];
-  invoiceNo: number;
+  /** Picked here when omitted; see runClientAction for the clash retry. */
+  invoiceNo?: number;
+  /** Order id made up by the POS device, so it can keep adding lines. */
+  orderId?: string;
   customerId: string;
   warehouseId: string;
   createdBy: UserInfo;
@@ -448,7 +452,7 @@ export class OrderService {
   async create(option: CreateOrderOption) {
     return await this.tx.transaction(async (tx) => {
       const now = Formatter.getNowDateTime();
-      const orderId = generateId();
+      const orderId = option.orderId ?? generateId();
 
       await this.assertVariantsAvailable(
         tx,
@@ -532,8 +536,19 @@ export class OrderService {
         };
       });
 
+      // With n = 1 the last suggestion is the free one.
+      const invoiceNo =
+        option.invoiceNo ??
+        (
+          await new InvoiceNumberService(tx, {
+            ...option.createdBy,
+            currentWarehouseId: option.warehouseId,
+          }).getNextInvoiceNumber(1)
+        ).at(-1);
+      if (!invoiceNo) throw new Error("Invoice number setting not found");
+
       const order = {
-        invoice_no: option.invoiceNo,
+        invoice_no: invoiceNo,
         order_id: orderId,
         customer_id: option.customerId,
         order_status: option.status ?? "DRAFT",
@@ -1059,8 +1074,14 @@ export async function recalculateCustomerOrder(
       };
     });
   } catch (err: any) {
-    // MySQL deadlock error (errno 1213 / sqlState '40001') — retry with jitter
-    if (_retries > 0 && (err?.errno === 1213 || err?.sqlState === "40001")) {
+    // MySQL deadlock error (errno 1213 / sqlState '40001') — retry with jitter.
+    // Never inside a caller's transaction: MySQL has rolled all of it back, so
+    // carrying on here would silently drop what the caller wrote before.
+    if (
+      _retries > 0 &&
+      !knex.isTransaction &&
+      (err?.errno === 1213 || err?.sqlState === "40001")
+    ) {
       await new Promise((resolve) =>
         setTimeout(resolve, 50 + Math.random() * 100),
       );

@@ -89,7 +89,7 @@ export const RestaurantSummarySheet = createSheet<
                 <Button
                   className="w-full text-sm font-semibold"
                   disabled={
-                    !currentTable?.orders?.invoiceNo || loading || isRequest
+                    !currentTable?.orders?.orderId || loading || isRequest
                   }
                   size={"sm"}
                   onClick={async () => {

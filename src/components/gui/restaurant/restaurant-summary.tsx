@@ -175,12 +175,12 @@ export function RestaurantSummary(props: WithLayoutPermissionProps) {
                 </span>
               </div>
               <div className="flex gap-2">
-                {currentTable?.orders?.invoiceNo ? (
+                {currentTable?.orders?.orderId ? (
                   <div>
                     <Button
                       size={"sm"}
                       disabled={
-                        !currentTable?.orders?.invoiceNo || loading || isRequest
+                        !currentTable?.orders?.orderId || loading || isRequest
                       }
                       className={cn(
                         "w-full text-sm font-semibold",
@@ -210,7 +210,7 @@ export function RestaurantSummary(props: WithLayoutPermissionProps) {
                   <Button
                     className="w-full text-sm font-semibold"
                     disabled={
-                      !currentTable?.orders?.invoiceNo || loading || isRequest
+                      !currentTable?.orders?.orderId || loading || isRequest
                     }
                     size={"sm"}
                     onClick={async () => {

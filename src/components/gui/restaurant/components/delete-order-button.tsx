@@ -37,7 +37,7 @@ export function DeleteOrderButton(props: DeleteOrderButtonProps) {
   const [error, setError] = useState("");
 
   const disabledDelete = useMemo(() => {
-    const hasInvoice = !!currentTable?.orders?.invoiceNo;
+    const hasInvoice = !!currentTable?.orders?.orderId;
     const hasItems = (currentTable?.orders?.items?.length ?? 0) > 0;
     return (
       (!hasInvoice && hasItems) ||
