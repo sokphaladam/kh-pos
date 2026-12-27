@@ -12,6 +12,7 @@ import {
   ReceiptPromotionFooterRow,
   ReceiptPromotionHeaderRow,
 } from "./receipt-promotion-rows";
+import { ReceiptFeedbackQr } from "./receipt-feedback-qr";
 
 export function TemplateChhounHour({
   order: orderInput,
@@ -438,6 +439,10 @@ export function TemplateChhounHour({
           >
             អរគុណ​ សូមអញ្ជើញមកម្តងទៀត!
           </div>
+          <ReceiptFeedbackQr
+            order={order.orderInfo}
+            settings={setting?.data?.result}
+          />
         </div>
         {(order?.orderInfo.printCount || 0) > 1 && (
           <div>

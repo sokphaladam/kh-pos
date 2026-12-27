@@ -37,6 +37,7 @@ const MENU_ROUTES_CONFIG: MenuRoute[] = [
   { path: "/admin/return", resource: "order" },
   { path: "/admin/backlog", resource: "backlog" },
   { path: "/admin/shift", resource: "shift" },
+  { path: "/admin/feedback", resource: "feedback" },
   { path: "/admin/supplier", resource: "supplier" },
   { path: "/admin/purchase-order", resource: "purchase-order" },
   { path: "/admin/replenishment", resource: "replenishment" },

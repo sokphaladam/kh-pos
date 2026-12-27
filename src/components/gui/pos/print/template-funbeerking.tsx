@@ -17,6 +17,7 @@ import {
   ReceiptPromotionFooterRow,
   ReceiptPromotionHeaderRow,
 } from "./receipt-promotion-rows";
+import { ReceiptFeedbackQr } from "./receipt-feedback-qr";
 
 interface Props {
   order?: {
@@ -883,6 +884,10 @@ export function TemplateFunbeerking(props: Props) {
           >
             Thanks, Please come again!
           </div>
+          <ReceiptFeedbackQr
+            order={order.orderInfo}
+            settings={setting?.data?.result}
+          />
 
           {(order?.orderInfo.printCount || 0) > 1 && (
             <div>

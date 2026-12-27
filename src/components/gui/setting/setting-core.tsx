@@ -14,7 +14,9 @@ import {
   Printer,
   QrCode,
   ReceiptText,
+  Send,
   Settings,
+  Star,
   Table,
   Tag,
   Warehouse,
@@ -41,6 +43,7 @@ import { AccountingSetting } from "./accounting";
 import { BrandIntegrateSetting } from "./brand-integrate";
 import { InventorySetting } from "./inventory";
 import { BrandSetting } from "./brand";
+import { Switch } from "@/components/ui/switch";
 
 // ==================== Setting Configuration Registry ====================
 
@@ -51,6 +54,7 @@ export interface SettingConfig {
   type:
     | "text"
     | "number"
+    | "toggle"
     | "json"
     | "json-array"
     | "qr-code"
@@ -177,6 +181,21 @@ export const SETTING_CONFIGS: Record<string, SettingConfig> = {
     label: "អ ត​ ប",
     description: "",
     type: "text",
+  },
+  FEEDBACK_QR: {
+    icon: <Star className="h-4 w-4" />,
+    label: "Feedback QR",
+    description:
+      "Print a QR code on bills and receipts so customers can rate their visit",
+    type: "toggle",
+  },
+  FEEDBACK_TELEGRAM_CHAT: {
+    icon: <Send className="h-4 w-4" />,
+    label: "Feedback Telegram Alert",
+    description:
+      "Telegram chat ID that gets a message for 1 and 2 star ratings. Add the bot to the group first. Leave empty to turn alerts off.",
+    type: "text",
+    placeholder: "-1001234567890",
   },
   ACCOUNTING: {
     icon: <BookUser className="h-4 w-4" />,
@@ -308,6 +327,16 @@ export const SettingEditorFactory: React.FC<SettingEditorFactoryProps> = ({
           />
         );
 
+      case "toggle":
+        return (
+          <Switch
+            aria-label={config.label}
+            checked={value === "1"}
+            onCheckedChange={(checked) => handleChange(checked ? "1" : "0")}
+            disabled={disabled}
+          />
+        );
+
       case "qr-code":
         return (
           <QrCodeInput
@@ -369,7 +398,7 @@ export const SettingEditorFactory: React.FC<SettingEditorFactoryProps> = ({
           />
         );
     }
-  }, [config.type, value, onChange, disabled, config.placeholder, config.unit]);
+  }, [config.type, value, onChange, disabled, config.label, config.placeholder, config.unit]);
 
   return (
     <SettingFieldWrapper description={config.description}>

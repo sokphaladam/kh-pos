@@ -1,0 +1,102 @@
+# Customer feedback
+
+**Status:** Phases 1 and 2 are built on branch `feature/customer-feedback`. The migrations have not been run and nothing is deployed yet.
+
+A customer scans a QR code on the bill or receipt and rates the visit on their phone. The shop sees the result in kh-pos.
+
+## How it works
+
+```
+Bill is printed before payment, or receipt after it
+  -> it has a QR code (if the branch has it turned on)
+  -> customer opens /feedback?order=<order_id>
+  -> server checks the order: not cancelled or refunded, not older than 7 days, not rated yet
+  -> feedback is saved
+  -> managers see it under Order Management > Customer Feedback
+```
+
+### Why there is no signed token
+
+The first version of this plan had a signed token, a secret per branch and a sync API, because it assumed a local server in each shop. kh-pos uses one online database, so none of that is needed:
+
+- The sale is already on the server when its receipt prints.
+- `customer_order.order_id` is a random UUID, so the link can't be guessed.
+
+If the local server in `step-3-local-server-plan.md` is ever built, a receipt could be scanned before its sale has synced. Signed tokens would be worth adding then.
+
+## Rules
+
+- One response per order, enforced by a unique key on `order_id`.
+- An order can be rated before it is paid, and until 7 days after payment (7 days after ordering while unpaid). Cancelled and refunded orders can't be rated.
+- The bill and the receipt carry the same QR code, so they share one response.
+- Rating is 1 to 5. Topics, comment (up to 1,000 characters) and phone number are optional.
+- The branch comes from the order, never from the form.
+- Rate limits per minute: 60 submissions per IP (customers on shop Wi-Fi share one) and 10 per order. They are kept in memory, so each app instance counts separately.
+
+## Database
+
+`20261228090000_create_customer_feedback.ts`
+
+- Creates `customer_feedback`. Columns are listed in `.github/ai/DATABASE_SCHEMA.md`.
+- Adds the setting `FEEDBACK_QR` to every branch, off by default. New branches get it too.
+
+`20261228100000_add_follow_up_to_customer_feedback.ts`
+
+- Adds `status`, `manager_note`, `handled_by` and `handled_at`.
+- Adds the setting `FEEDBACK_TELEGRAM_CHAT` to every branch, empty (off) by default.
+
+## API
+
+- `GET /api/public/feedback?order=<id>`: shop name, and whether the form is open
+- `POST /api/public/feedback`: save a response
+- `GET /api/feedback`: admin list and summary for the current branch; needs `read` on the `feedback` permission
+- `PUT /api/feedback/<id>`: status and manager note; needs `update`
+- `GET /api/feedback/report`: totals by cashier and by branch; needs `read`
+
+## Screens
+
+- **Receipt:** all four templates print the QR code, on the bill before payment and on the receipt. Reprints older than 7 days leave it out.
+- **Customer page:** Khmer by default, with an English switch.
+- **Admin summary:** average rating compared with the previous period, responses, paid orders, low ratings (1 or 2 stars), ratings chart and topics.
+- **Admin list:** comment, topics, phone, invoice, table, service type, items, staff, cashier and bill total. Filter by date, rating and status.
+- **Follow-up:** each response is new, in progress or resolved, with an internal note and who changed it last.
+- **Reports tab:** responses, average, low and unresolved ratings, by cashier for the current branch and by branch. Only Owners and main-branch users see the branch comparison. The cashier is whoever took the first payment.
+
+There is no response-rate percentage: customers can rate days after paying, so a short date range could show more than 100%.
+
+## Telegram alerts
+
+- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment and a link to the admin page. It says when the customer left a phone number, but not the number.
+- It is sent after the feedback is saved and the customer has their reply. If Telegram fails, the error goes to the server log and nothing is retried.
+- The bot token is the environment variable `TELEGRAM_BOT_TOKEN`. Don't store it in the `setting` table: the public invoice API returns those settings to anyone with a valid invoice link.
+
+To set it up:
+
+1. Create a bot with @BotFather and set `TELEGRAM_BOT_TOKEN` on the server.
+2. Add the bot to the branch's Telegram group.
+3. Put the group's chat ID in Settings > Feedback Telegram Alert.
+4. Send a 1-star test rating.
+
+## Privacy
+
+- Phone numbers are shown only to users with the `feedback` permission. The API checks this as well as the page.
+- The public submit route doesn't use `withAuthApi`, because that wrapper copies the request body, including the phone number, into the activity log.
+
+## Main files
+
+- `src/classes/customer-feedback.ts`: rules and queries
+- `src/classes/feedback-report.ts`, `src/classes/feedback-alert.ts`: reports and Telegram alerts
+- `src/lib/feedback.ts`: topics, the 7-day limit and other constants
+- `src/components/gui/feedback/`: customer page and admin page
+- `src/components/gui/pos/print/receipt-feedback-qr.tsx`: QR code on the receipt
+
+## Going live
+
+- [ ] Check which database `DB_MAIN` points to, then run `npm run migrate`
+- [ ] Set `NEXT_PUBLIC_BASE_URL` to the public address for the build, because the QR link uses it
+- [ ] Deploy to stage, after the migration
+- [ ] Give managers the `feedback` permission (`read`, plus `update` for follow-up)
+- [ ] Set up Telegram alerts (see above)
+- [ ] Turn on Settings > Feedback QR for one branch
+- [ ] Print a bill and a receipt on the real printer and scan them with an old and a new phone
+- [ ] Repeat for production, one branch for a week or two before the others

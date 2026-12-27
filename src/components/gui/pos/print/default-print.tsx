@@ -16,6 +16,7 @@ import {
   ReceiptPromotionFooterRow,
   ReceiptPromotionHeaderRow,
 } from "./receipt-promotion-rows";
+import { ReceiptFeedbackQr } from "./receipt-feedback-qr";
 
 // Lets a caller outside the authenticated app (e.g. the public invoice QR page)
 // feed the shop context that would normally come from `useAuthentication()`.
@@ -827,6 +828,10 @@ export function DefaultPrint({
           >
             Thanks, Please come again!
           </div>
+          <ReceiptFeedbackQr
+            order={order.orderInfo}
+            settings={setting?.data?.result}
+          />
           {!hidePaymentMethod && (
             <div style={{ marginTop: 5 }}>
               <div
