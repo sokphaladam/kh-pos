@@ -3,7 +3,7 @@ import type { Knex } from "knex";
 const OPTION = "FEEDBACK_QR";
 
 /**
- * Ratings customers leave after scanning the QR code on a paid receipt, at
+ * Ratings customers leave after scanning the QR code on a bill or receipt, at
  * most one per order. Also adds the per-warehouse `FEEDBACK_QR` setting (off by
  * default) that prints the QR code.
  */

@@ -1,225 +1,102 @@
-# kh-pos: Customer Feedback Implementation Plan
+# Customer feedback
 
-## 1. Goal
+**Status:** Phases 1 and 2 are built on branch `feature/customer-feedback`. The migrations have not been run and nothing is deployed yet.
 
-A customer scans a QR code on the receipt, rates the visit on their phone, and the shop sees the result in kh-pos. It must work when the shop's local server is offline.
+A customer scans a QR code on the bill or receipt and rates the visit on their phone. The shop sees the result in kh-pos.
 
-**Assumptions to confirm** (written without seeing the kh-pos code):
-
-- The database is MySQL.
-- Sales already sync from the local server to the online server.
-- The online server has a public HTTPS domain.
-
-## 2. Main design decision
-
-The **online server** receives and stores all feedback. The **local server** only prints the QR code and, if wanted, downloads results.
-
-The QR code holds a **signed token**, not a token saved in the database first. This matters because a customer may scan the receipt before the sale has synced. With a signed token, the online server can check that the receipt is genuine without having the sale yet.
+## How it works
 
 ```
-LOCAL SERVER                       ONLINE SERVER
-Sale completed
-  -> sign token (no internet)
-  -> print QR on receipt
-                    customer scans on own phone
-                                -> open feedback page
-                                -> check signature and expiry
-                                -> save feedback
-                                -> Telegram alert if 1-2 stars
-Sale syncs (now or later) ----> feedback matched by sale_uuid
-Local pulls feedback <--------- GET /api/sync/feedback (optional)
+Bill is printed before payment, or receipt after it
+  -> it has a QR code (if the branch has it turned on)
+  -> customer opens /feedback?order=<order_id>
+  -> server checks the order: not cancelled or refunded, not older than 7 days, not rated yet
+  -> feedback is saved
+  -> managers see it under Order Management > Customer Feedback
 ```
 
-The local server always starts the connection, so the shop needs no public IP or open port.
+### Why there is no signed token
 
-## 3. Database changes
+The first version of this plan had a signed token, a secret per branch and a sync API, because it assumed a local server in each shop. kh-pos uses one online database, so none of that is needed:
 
-### Sales table (local and online)
+- The sale is already on the server when its receipt prints.
+- `customer_order.order_id` is a random UUID, so the link can't be guessed.
 
-Each sale needs a `sale_uuid` created at the time of sale and kept the same on both servers. Do not use the auto-increment ID: two shops can both have sale number 100.
+If the local server in `step-3-local-server-plan.md` is ever built, a receipt could be scanned before its sale has synced. Signed tokens would be worth adding then.
 
-```sql
--- Change "sales" to your real table name.
-ALTER TABLE sales ADD COLUMN sale_uuid CHAR(32) NULL UNIQUE;
-```
+## Rules
 
-If kh-pos already has a UUID for syncing sales, use that instead.
+- One response per order, enforced by a unique key on `order_id`.
+- An order can be rated before it is paid, and until 7 days after payment (7 days after ordering while unpaid). Cancelled and refunded orders can't be rated.
+- The bill and the receipt carry the same QR code, so they share one response.
+- Rating is 1 to 5. Topics, comment (up to 1,000 characters) and phone number are optional.
+- The branch comes from the order, never from the form.
+- Rate limits per minute: 60 submissions per IP (customers on shop Wi-Fi share one) and 10 per order. They are kept in memory, so each app instance counts separately.
 
-### Online server
+## Database
 
-```sql
-CREATE TABLE feedback_branch_keys (
-  branch_id INT UNSIGNED PRIMARY KEY,
-  secret_encrypted VARBINARY(255) NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+`20261228090000_create_customer_feedback.ts`
 
-CREATE TABLE customer_feedback (
-  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  branch_id INT UNSIGNED NOT NULL,
-  sale_uuid CHAR(32) NOT NULL,
-  rating TINYINT UNSIGNED NOT NULL,
-  tags JSON NULL,
-  comment VARCHAR(1000) NULL,
-  phone VARCHAR(20) NULL,
-  status ENUM('new','in_progress','resolved') NOT NULL DEFAULT 'new',
-  manager_note VARCHAR(1000) NULL,
-  submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_feedback_sale (branch_id, sale_uuid),
-  KEY idx_feedback_report (branch_id, submitted_at),
-  KEY idx_feedback_sync (branch_id, updated_at)
-);
-```
+- Creates `customer_feedback`. Columns are listed in `.github/ai/DATABASE_SCHEMA.md`.
+- Adds the setting `FEEDBACK_QR` to every branch, off by default. New branches get it too.
 
-- `branch_id` must be unique across all shops.
-- Use `utf8mb4` so Khmer text saves correctly.
-- Do not add a foreign key to sales, because feedback can arrive before the sale does.
-- Get the cashier and invoice number by joining on `branch_id` and `sale_uuid`.
+`20261228100000_add_follow_up_to_customer_feedback.ts`
 
-## 4. QR token
+- Adds `status`, `manager_note`, `handled_by` and `handled_at`.
+- Adds the setting `FEEDBACK_TELEGRAM_CHAT` to every branch, empty (off) by default.
 
-Contents: branch ID, sale UUID, issue time and an HMAC-SHA256 signature. The result is 54 characters, short enough for a receipt QR code.
+## API
 
-Each branch has its own random 32-byte secret. If one shop's secret leaks, only that branch is affected.
+- `GET /api/public/feedback?order=<id>`: shop name, and whether the form is open
+- `POST /api/public/feedback`: save a response
+- `GET /api/feedback`: admin list and summary for the current branch; needs `read` on the `feedback` permission
+- `PUT /api/feedback/<id>`: status and manager note; needs `update`
+- `GET /api/feedback/report`: totals by cashier and by branch; needs `read`
 
-Node.js example (the same logic works in PHP, C# and others):
+## Screens
 
-```js
-const crypto = require("crypto");
+- **Receipt:** all four templates print the QR code, on the bill before payment and on the receipt. Reprints older than 7 days leave it out.
+- **Customer page:** Khmer by default, with an English switch.
+- **Admin summary:** average rating compared with the previous period, responses, paid orders, low ratings (1 or 2 stars), ratings chart and topics.
+- **Admin list:** comment, topics, phone, invoice, table, service type, items, staff, cashier and bill total. Filter by date, rating and status.
+- **Follow-up:** each response is new, in progress or resolved, with an internal note and who changed it last.
+- **Reports tab:** responses, average, low and unresolved ratings, by cashier for the current branch and by branch. Only Owners and main-branch users see the branch comparison. The cashier is whoever took the first payment.
 
-function sign(body, secret) {
-  return crypto
-    .createHmac("sha256", secret)
-    .update(body)
-    .digest()
-    .subarray(0, 16);
-}
+There is no response-rate percentage: customers can rate days after paying, so a short date range could show more than 100%.
 
-// LOCAL SERVER: runs when the sale completes
-function createToken({ branchId, saleUuid, secret, now = Date.now() }) {
-  const body = Buffer.alloc(24);
-  body.writeUInt32BE(branchId, 0);
-  Buffer.from(saleUuid, "hex").copy(body, 4); // 32 hex characters
-  body.writeUInt32BE(Math.floor(now / 1000), 20);
-  return Buffer.concat([body, sign(body, secret)]).toString("base64url");
-}
+## Telegram alerts
 
-// ONLINE SERVER: getSecret(branchId) returns a Buffer or null
-function verifyToken(token, getSecret, now = Date.now()) {
-  if (!/^[A-Za-z0-9_-]{54}$/.test(token))
-    return { ok: false, reason: "invalid" };
-  const raw = Buffer.from(token, "base64url");
-  if (raw.toString("base64url") !== token)
-    return { ok: false, reason: "invalid" };
-  const body = raw.subarray(0, 24);
-  const branchId = body.readUInt32BE(0);
-  const secret = getSecret(branchId);
-  if (
-    !secret ||
-    !crypto.timingSafeEqual(raw.subarray(24), sign(body, secret))
-  ) {
-    return { ok: false, reason: "invalid" };
-  }
-  const age = Math.floor(now / 1000) - body.readUInt32BE(20);
-  if (age < -86400) return { ok: false, reason: "invalid" }; // allows 1 day clock error
-  if (age > 7 * 86400) return { ok: false, reason: "expired" };
-  return { ok: true, branchId, saleUuid: body.subarray(4, 20).toString("hex") };
-}
+- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment and a link to the admin page. It says when the customer left a phone number, but not the number.
+- It is sent after the feedback is saved and the customer has their reply. If Telegram fails, the error goes to the server log and nothing is retried.
+- The bot token is the environment variable `TELEGRAM_BOT_TOKEN`. Don't store it in the `setting` table: the public invoice API returns those settings to anyone with a valid invoice link.
 
-module.exports = { createToken, verifyToken };
-```
+To set it up:
 
-QR link: `https://YOUR-DOMAIN/f/{token}`
+1. Create a bot with @BotFather and set `TELEGRAM_BOT_TOKEN` on the server.
+2. Add the bot to the branch's Telegram group.
+3. Put the group's chat ID in Settings > Feedback Telegram Alert.
+4. Send a 1-star test rating.
 
-## 5. API (online server)
+## Privacy
 
-| Method and path             | Used by          | Purpose                                             |
-| --------------------------- | ---------------- | --------------------------------------------------- |
-| `GET /f/{token}`            | Customer         | Show the form, or an expired / already sent message |
-| `POST /api/public/feedback` | Customer         | Check the token again and save                      |
-| `GET /api/feedback`         | Manager login    | List with date, branch and rating filters           |
-| `PATCH /api/feedback/{id}`  | Manager login    | Change status, add a note                           |
-| `GET /api/sync/feedback`    | Local server key | Download changes for its own branch (optional)      |
+- Phone numbers are shown only to users with the `feedback` permission. The API checks this as well as the page.
+- The public submit route doesn't use `withAuthApi`, because that wrapper copies the request body, including the phone number, into the activity log.
 
-Rules for the public POST:
+## Main files
 
-- Rating must be 1 to 5. Accept only known tags. Limit the comment to 1,000 characters.
-- Take the branch and sale from the token, never from form fields.
-- If feedback already exists for the sale, show "already received" and do not overwrite it.
-- Rate limit by token and IP. Keep the IP limit generous, because customers on shop Wi-Fi share one IP.
+- `src/classes/customer-feedback.ts`: rules and queries
+- `src/classes/feedback-report.ts`, `src/classes/feedback-alert.ts`: reports and Telegram alerts
+- `src/lib/feedback.ts`: topics, the 7-day limit and other constants
+- `src/components/gui/feedback/`: customer page and admin page
+- `src/components/gui/pos/print/receipt-feedback-qr.tsx`: QR code on the receipt
 
-## 6. Screens
+## Going live
 
-**Customer page** (mobile, Khmer first, English switch)
-
-1. Shop name and 1 to 5 stars
-2. Tags: service, price, quality, cleanliness, waiting time
-3. Optional comment
-4. Optional phone number, with the text "only if you want us to contact you"
-5. Thank-you message
-
-**kh-pos admin**
-
-- Average rating and number of responses, by branch, cashier and date
-- Response rate: feedback received / receipts printed with a QR code
-- List of low ratings with status and manager note
-- Show "Sale not synced yet" when the sale is missing online
-
-**Receipt**
-
-- QR code under the total, with a short Khmer invitation
-- On/off setting per branch
-
-## 7. Telegram alert
-
-Send an alert for ratings of 1 or 2 with branch, rating, comment and a link to the admin page. Leave out the customer's phone number. Save the feedback first and send the alert afterwards, so a Telegram failure never loses feedback.
-
-## 8. Security checklist
-
-- [ ] The public page never connects to the local server
-- [ ] Branch secrets are encrypted online and never sent to the browser
-- [ ] Each local server's sync key can read only its own branch
-- [ ] Comments are escaped when shown in admin (prevents script injection)
-- [ ] Database queries use parameters
-- [ ] Phone numbers are visible to managers only
-
-## 9. Build order
-
-**Phase 1: working version**
-
-- [ ] Add or confirm `sale_uuid` on both servers
-- [ ] Create the online tables and branch secrets
-- [ ] Add token signing to the local server and QR printing to the receipt
-- [ ] Build the customer page and submit API
-- [ ] Build a simple admin list
-
-**Phase 2: useful for managers**
-
-- [ ] Telegram alerts
-- [ ] Reports by branch, cashier and date
-- [ ] Status and manager notes
-
-**Phase 3: only if needed**
-
-- [ ] Download feedback to the local server for offline viewing
-
-For Phase 3, pull by `updated_at` with a few minutes of overlap, and update existing rows by `branch_id` and `sale_uuid`. Managers can use the online admin until then.
-
-## 10. Tests before launch
-
-| Test                                                 | Expected result                         |
-| ---------------------------------------------------- | --------------------------------------- |
-| Shop offline, print a receipt, scan with mobile data | Feedback saves                          |
-| Sale syncs after the feedback                        | Invoice and cashier appear              |
-| Change one character of the token                    | Rejected                                |
-| Submit twice, or tap Send twice quickly              | Only one record                         |
-| Open a receipt older than 7 days                     | Expired message                         |
-| Two shops with the same invoice number               | Feedback stays separate                 |
-| Khmer comment                                        | Displays correctly                      |
-| Telegram unavailable                                 | Feedback still saves                    |
-| Print on the real receipt printer                    | QR scans on both an old and a new phone |
-
-Start with **one branch** for a week or two, then turn it on for the others.
+- [ ] Check which database `DB_MAIN` points to, then run `npm run migrate`
+- [ ] Set `NEXT_PUBLIC_BASE_URL` to the public address for the build, because the QR link uses it
+- [ ] Deploy to stage, after the migration
+- [ ] Give managers the `feedback` permission (`read`, plus `update` for follow-up)
+- [ ] Set up Telegram alerts (see above)
+- [ ] Turn on Settings > Feedback QR for one branch
+- [ ] Print a bill and a receipt on the real printer and scan them with an old and a new phone
+- [ ] Repeat for production, one branch for a week or two before the others

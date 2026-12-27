@@ -494,7 +494,7 @@ L-POS is a comprehensive Point of Sale system supporting:
 
 ### customer_feedback
 
-**Purpose:** Ratings left through the QR code on a paid receipt, one per order
+**Purpose:** Ratings left through the QR code on a bill or receipt, one per order
 
 | Column       | Type             | Key | Description                             |
 | ------------ | ---------------- | --- | --------------------------------------- |
@@ -506,6 +506,10 @@ L-POS is a comprehensive Point of Sale system supporting:
 | comment      | varchar(1000)    |     | Optional comment                        |
 | phone        | varchar(20)      |     | Optional, only for calling the customer |
 | created_at   | datetime         |     | Submitted timestamp                     |
+| status       | varchar(20)      |     | new, in_progress, resolved              |
+| manager_note | varchar(1000)    |     | Internal follow-up note                 |
+| handled_by   | varchar(50)      | FK  | Last staff member to follow up          |
+| handled_at   | datetime         |     | Last follow-up                          |
 
 ---
 

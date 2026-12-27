@@ -508,7 +508,6 @@ export function TemplateIPrint({
           </div>
           <ReceiptFeedbackQr
             order={order.orderInfo}
-            isPaid={order.payments.length > 0}
             settings={setting?.data?.result}
           />
         </div>

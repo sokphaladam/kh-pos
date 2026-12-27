@@ -1,4 +1,4 @@
-import type { SubmitFeedbackInput } from "@/classes/customer-feedback";
+import type { FollowUpInput, SubmitFeedbackInput } from "@/classes/customer-feedback";
 import { ResponseType } from "@/lib/types";
 import type {
   FeedbackListInput,
@@ -7,7 +7,9 @@ import type {
 import type { FeedbackFormResult } from "../api/public/feedback/get-form";
 import useSWRImmutable from "swr/immutable";
 import useSWRMutation from "swr/mutation";
-import { useGenericSWR } from "./use-generic";
+import type { FeedbackReport } from "@/classes/feedback-report";
+import type { FeedbackReportInput } from "../api/feedback/report/get-report";
+import { useGenericMutation, useGenericSWR } from "./use-generic";
 
 // The public page uses plain requests: requestDatabase would send a staff login
 // saved on this phone, and go to the login page when that session has ended.
@@ -32,6 +34,19 @@ export function useQueryFeedbackList(filter: FeedbackListInput) {
   });
   return useGenericSWR<ResponseType<FeedbackListResult>>(
     `/api/feedback?${params.toString()}`,
+  );
+}
+
+export function useQueryFeedbackReport({ from, to }: FeedbackReportInput) {
+  return useGenericSWR<ResponseType<FeedbackReport>>(
+    `/api/feedback/report?${new URLSearchParams({ from, to }).toString()}`,
+  );
+}
+
+export function useFollowUpFeedback(id: string) {
+  return useGenericMutation<FollowUpInput, ResponseType<null>>(
+    "PUT",
+    `/api/feedback/${id}`,
   );
 }
 

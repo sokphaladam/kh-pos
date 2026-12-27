@@ -830,7 +830,6 @@ export function DefaultPrint({
           </div>
           <ReceiptFeedbackQr
             order={order.orderInfo}
-            isPaid={isPaid}
             settings={setting?.data?.result}
           />
           {!hidePaymentMethod && (

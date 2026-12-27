@@ -5,14 +5,15 @@
   "loadFailed": "Could not load feedback",
   "filters": {
     "rating": "Rating",
-    "all": "All"
+    "all": "All",
+    "status": "Status"
   },
   "summary": {
     "average": "Average rating",
     "count": "Responses",
     "low": "Low ratings (1–2 stars)",
     "previous": "Previous period: {value}",
-    "lowShare": "{percent}% of responses",
+    "lowShare": "{percent}% of responses · {open} not resolved",
     "paidOrders": "{count, plural, one {# paid order} other {# paid orders}} in this period"
   },
   "table": {
@@ -20,12 +21,13 @@
     "comment": "Feedback",
     "order": "Order",
     "staff": "Staff",
-    "total": "Bill total"
+    "total": "Bill total",
+    "followUp": "Follow-up"
   },
   "empty": {
     "title": "No feedback yet",
     "description": "Turn on the Feedback QR setting to print the QR code on receipts",
-    "filtered": "No feedback with this rating"
+    "filtered": "No feedback matches these filters"
   },
   "tags": {
     "service": "Service",
@@ -76,5 +78,41 @@
       "food_delivery": "Delivery",
       "customer": "Customer order"
     }
+  },
+  "tabs": {
+    "responses": "Responses",
+    "reports": "Reports"
+  },
+  "status": {
+    "new": "New",
+    "in_progress": "In progress",
+    "resolved": "Resolved"
+  },
+  "followUp": {
+    "title": "Follow up",
+    "status": "Status",
+    "note": "Manager note",
+    "edit": "Edit",
+    "save": "Save",
+    "cancel": "Cancel",
+    "saved": "Follow-up saved",
+    "failed": "Could not save the follow-up"
+  },
+  "report": {
+    "byBranch": "By branch",
+    "byCashier": "By cashier (this branch)",
+    "branch": "Branch",
+    "cashier": "Cashier",
+    "count": "Responses",
+    "average": "Average rating",
+    "low": "Low ratings",
+    "open": "Not resolved",
+    "noCashier": "No cashier recorded",
+    "empty": "No feedback in this period"
+  },
+  "alert": {
+    "title": "Low rating: {rating}/5 stars",
+    "invoice": "Invoice #{no}",
+    "hasPhone": "The customer left a phone number"
   }
 }

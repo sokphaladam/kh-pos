@@ -6,8 +6,11 @@ import {
   FEEDBACK_COMMENT_MAX,
   FEEDBACK_DAYS,
   FEEDBACK_LOW_RATING,
+  FEEDBACK_NOTE_MAX,
+  FEEDBACK_STATUSES,
   FEEDBACK_TAGS,
   FeedbackError,
+  FeedbackStatus,
   FeedbackTag,
 } from "@/lib/feedback";
 import { Formatter } from "@/lib/formatter";
@@ -27,10 +30,18 @@ export const submitFeedbackSchema = z.object({
 
 export type SubmitFeedbackInput = z.infer<typeof submitFeedbackSchema>;
 
+export const followUpSchema = z.object({
+  status: z.enum(FEEDBACK_STATUSES),
+  note: z.string().trim().max(FEEDBACK_NOTE_MAX).nullable(),
+});
+
+export type FollowUpInput = z.infer<typeof followUpSchema>;
+
 export interface FeedbackFilter {
   from?: string;
   to?: string;
   rating?: number;
+  status?: FeedbackStatus;
   limit: number;
   offset: number;
 }
@@ -43,6 +54,10 @@ export interface FeedbackEntry {
   comment: string | null;
   phone: string | null;
   createdAt: string;
+  status: FeedbackStatus;
+  managerNote: string | null;
+  handledBy: string | null;
+  handledAt: string | null;
   order: FeedbackOrder | null;
 }
 
@@ -65,6 +80,8 @@ export interface FeedbackSummary {
   previousAverage: number | null;
   count: number;
   lowCount: number;
+  /** Low ratings not marked as resolved. */
+  openCount: number;
   /** Paid orders in the same period, to put the number of answers in context. */
   orderCount: number;
   byRating: { rating: number; count: number }[];
@@ -75,8 +92,11 @@ type OrderCheck =
   | { ok: true; warehouseId: string }
   | { ok: false; error: FeedbackError; warehouseId?: string };
 
-/** Reading feedback exposes customer phone numbers, so the API checks too. */
-export function canReadFeedback(user: UserInfo): boolean {
+/** Feedback holds customer phone numbers, so the API checks too. */
+export function hasFeedbackPermission(
+  user: UserInfo,
+  action: "read" | "update",
+): boolean {
   if (user.role?.role === "OWNER") return true;
   const allowed = user.role?.permissions?.feedback;
   const list = Array.isArray(allowed)
@@ -84,10 +104,12 @@ export function canReadFeedback(user: UserInfo): boolean {
     : typeof allowed === "string"
       ? allowed.split(",").map((a) => a.trim())
       : [];
-  return list.includes("read");
+  return list.includes(action);
 }
 
-function parseTags(tags: table_customer_feedback["tags"]): FeedbackTag[] {
+export function parseTags(
+  tags: table_customer_feedback["tags"],
+): FeedbackTag[] {
   // MySQL returns JSON columns parsed, MariaDB as text.
   const list: unknown = typeof tags === "string" ? JSON.parse(tags) : tags;
   return Array.isArray(list)
@@ -96,7 +118,7 @@ function parseTags(tags: table_customer_feedback["tags"]): FeedbackTag[] {
 }
 
 function summarize(
-  answers: Pick<table_customer_feedback, "rating" | "tags">[],
+  answers: Pick<table_customer_feedback, "rating" | "tags" | "status">[],
 ): Omit<FeedbackSummary, "orderCount" | "previousAverage"> {
   const count = answers.length;
   const isLow = (a: { rating: number }) => a.rating <= FEEDBACK_LOW_RATING;
@@ -108,6 +130,8 @@ function summarize(
     average: count ? answers.reduce((sum, a) => sum + a.rating, 0) / count : 0,
     count,
     lowCount: answers.filter(isLow).length,
+    openCount: answers.filter((a) => isLow(a) && a.status !== "resolved")
+      .length,
     byRating: [5, 4, 3, 2, 1].map((rating) => ({
       rating,
       count: answers.filter((a) => a.rating === rating).length,
@@ -125,15 +149,16 @@ export class CustomerFeedbackService {
   constructor(protected db: Knex) {}
 
   /**
-   * Whether this receipt can still be rated. The order id is a random UUID
-   * printed only on the customer's own receipt, so knowing it is the proof.
+   * Whether this order can still be rated: from the bill printed before payment
+   * until some days after it is paid. The order id is a random UUID printed only
+   * on the customer's own bill, so knowing it is the proof.
    */
   async checkOrder(orderId: string): Promise<OrderCheck> {
     const order = await this.db
       .table<table_customer_order>("customer_order")
-      .where({ order_id: orderId, order_status: "COMPLETED" })
-      .whereNotNull("paid_at")
-      .first("warehouse_id", "paid_at");
+      .where({ order_id: orderId })
+      .whereNotIn("order_status", ["CANCELLED", "REFUND"])
+      .first("warehouse_id", "paid_at", "created_at");
     if (!order) return { ok: false, error: "not_found" };
 
     const warehouseId = order.warehouse_id;
@@ -143,8 +168,9 @@ export class CustomerFeedbackService {
       .first("id");
     if (sent) return { ok: false, error: "already_sent", warehouseId };
 
-    const paidAt = Formatter.toDbDateTime(order.paid_at) ?? "";
-    if (paidAt < Formatter.addDateToNow(-FEEDBACK_DAYS, "day")) {
+    const since =
+      Formatter.toDbDateTime(order.paid_at ?? order.created_at) ?? "";
+    if (since < Formatter.addDateToNow(-FEEDBACK_DAYS, "day")) {
       return { ok: false, error: "expired", warehouseId };
     }
     return { ok: true, warehouseId };
@@ -180,6 +206,24 @@ export class CustomerFeedbackService {
     return null;
   }
 
+  /** Returns false when the branch has no such feedback. */
+  async followUp(
+    id: string,
+    input: FollowUpInput,
+    user: UserInfo,
+  ): Promise<boolean> {
+    const updated = await this.db
+      .table("customer_feedback")
+      .where({ id, warehouse_id: user.currentWarehouseId })
+      .update({
+        status: input.status,
+        manager_note: input.note || null,
+        handled_by: user.id,
+        handled_at: Formatter.getNowDateTime(),
+      });
+    return updated > 0;
+  }
+
   async list(warehouseId: string, filter: FeedbackFilter) {
     const inPeriod = (from?: string, to?: string) => {
       const query = this.db
@@ -190,10 +234,11 @@ export class CustomerFeedbackService {
       return query;
     };
 
-    // The summary covers the whole period; the rating only filters the list.
+    // The summary covers the whole period; the filters only narrow the list.
     const base = inPeriod(filter.from, filter.to);
     const listed = base.clone();
     if (filter.rating) listed.where("rating", filter.rating);
+    if (filter.status) listed.where("status", filter.status);
 
     const paidOrders = this.db
       .table("customer_order")
@@ -213,15 +258,17 @@ export class CustomerFeedbackService {
         listed.clone().count({ total: "*" }).first<{ total: number }>(),
         base
           .clone()
-          .select<Pick<table_customer_feedback, "rating" | "tags">[]>(
-            "rating",
-            "tags",
-          ),
+          .select<
+            Pick<table_customer_feedback, "rating" | "tags" | "status">[]
+          >("rating", "tags", "status"),
         paidOrders.count({ total: "*" }).first<{ total: number }>(),
         this.previousAverage(inPeriod, filter),
       ]);
 
-    const orders = await this.loadOrders(rows.map((row) => row.order_id));
+    const [orders, handlers] = await Promise.all([
+      this.loadOrders(rows.map((row) => row.order_id)),
+      this.loadUserNames(rows.map((row) => row.handled_by)),
+    ]);
     const data: FeedbackEntry[] = rows.map((row) => ({
       id: row.id,
       orderId: row.order_id,
@@ -230,6 +277,10 @@ export class CustomerFeedbackService {
       comment: row.comment,
       phone: row.phone,
       createdAt: Formatter.toDbDateTime(row.created_at) ?? "",
+      status: row.status,
+      managerNote: row.manager_note,
+      handledBy: handlers.get(row.handled_by ?? "") ?? null,
+      handledAt: Formatter.toDbDateTime(row.handled_at),
       order: orders.get(row.order_id) ?? null,
     }));
 
@@ -260,6 +311,14 @@ export class CustomerFeedbackService {
       .avg({ average: "rating" })
       .first();
     return row?.average == null ? null : Number(row.average);
+  }
+
+  private async loadUserNames(ids: (string | null)[]) {
+    const users = await this.db
+      .table("user")
+      .whereIn("id", Array.from(new Set(ids.filter((id) => id !== null))))
+      .select<{ id: string; fullname: string | null }[]>("id", "fullname");
+    return new Map(users.map((u) => [u.id, u.fullname]));
   }
 
   /** What was sold and who handled it, for the given orders. */
@@ -326,11 +385,8 @@ export class CustomerFeedbackService {
     const openedBy = (order: (typeof orders)[number]) =>
       order.served_type === "customer" ? null : order.created_by;
     const userIds = [...orders.map(openedBy), ...Array.from(cashiers.values())];
-    const [users, tables] = await Promise.all([
-      this.db
-        .table("user")
-        .whereIn("id", Array.from(new Set(userIds.filter((id) => id !== null))))
-        .select<{ id: string; fullname: string | null }[]>("id", "fullname"),
+    const [names, tables] = await Promise.all([
+      this.loadUserNames(userIds),
       this.db
         .table("restaurant_tables")
         .whereIn(
@@ -340,7 +396,6 @@ export class CustomerFeedbackService {
         .select<{ id: string; table_name: string }[]>("id", "table_name"),
     ]);
     const tableNames = new Map(tables.map((t) => [t.id, t.table_name]));
-    const names = new Map(users.map((u) => [u.id, u.fullname]));
     const nameOf = (id?: string | null) => (id ? names.get(id) || null : null);
 
     return new Map(

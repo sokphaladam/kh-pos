@@ -14,6 +14,7 @@ import {
   Printer,
   QrCode,
   ReceiptText,
+  Send,
   Settings,
   Star,
   Table,
@@ -185,8 +186,16 @@ export const SETTING_CONFIGS: Record<string, SettingConfig> = {
     icon: <Star className="h-4 w-4" />,
     label: "Feedback QR",
     description:
-      "Print a QR code on paid receipts so customers can rate their visit",
+      "Print a QR code on bills and receipts so customers can rate their visit",
     type: "toggle",
+  },
+  FEEDBACK_TELEGRAM_CHAT: {
+    icon: <Send className="h-4 w-4" />,
+    label: "Feedback Telegram Alert",
+    description:
+      "Telegram chat ID that gets a message for 1 and 2 star ratings. Add the bot to the group first. Leave empty to turn alerts off.",
+    type: "text",
+    placeholder: "-1001234567890",
   },
   ACCOUNTING: {
     icon: <BookUser className="h-4 w-4" />,

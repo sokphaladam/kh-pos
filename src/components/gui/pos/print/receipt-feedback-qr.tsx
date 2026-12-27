@@ -4,21 +4,20 @@ import moment from "moment-timezone";
 import QRCode from "react-qr-code";
 
 /**
- * QR code inviting the customer to rate the visit. Nothing is printed when the
- * branch has it off, before payment, or when a reprint is too old to be rated.
+ * QR code inviting the customer to rate the visit, on the bill printed before
+ * payment as well as on the receipt. Nothing is printed when the branch has it
+ * off, or when a reprint is too old to be rated.
  */
 export function ReceiptFeedbackQr({
   order,
-  isPaid,
   settings,
 }: {
   order: Order;
-  isPaid: boolean;
   settings?: { option: string | null; value: string | null }[];
 }) {
   const enabled =
     settings?.find((s) => s.option === FEEDBACK_QR_OPTION)?.value === "1";
-  if (!enabled || !isPaid || !order.orderId) return null;
+  if (!enabled || !order.orderId) return null;
   if (
     order.paidAt &&
     moment(order.paidAt).isBefore(moment().subtract(FEEDBACK_DAYS, "days"))

@@ -20,7 +20,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { FEEDBACK_LOW_RATING } from "@/lib/feedback";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WithLayoutPermissionProps } from "@/hoc/with-layout-permission";
+import { FEEDBACK_LOW_RATING, FEEDBACK_STATUSES } from "@/lib/feedback";
 import { Formatter } from "@/lib/formatter";
 import { cn } from "@/lib/utils";
 import { useCurrencyFormat } from "@/hooks/use-currency-format";
@@ -32,6 +34,8 @@ import moment from "moment-timezone";
 import { useTranslations } from "next-intl";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
+import { dialogFollowUp } from "./dialog-follow-up";
+import { FeedbackReports } from "./feedback-reports";
 
 const LIMIT = 30;
 const ITEMS_SHOWN = 3;
@@ -39,7 +43,7 @@ const ALL = "all";
 const DAY = "yyyy-MM-dd";
 const RATINGS = [5, 4, 3, 2, 1];
 
-export function LayoutFeedback() {
+export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
   const t = useTranslations("feedback");
   const search = useSearchParams();
   const pathname = usePathname();
@@ -51,10 +55,13 @@ export function LayoutFeedback() {
   const offset = Number(search.get("offset") || 0);
   const rating = RATINGS.find((r) => String(r) === search.get("rating"));
 
-  const { data, isLoading, error } = useQueryFeedbackList({
+  const status = FEEDBACK_STATUSES.find((s) => s === search.get("status"));
+
+  const { data, isLoading, error, mutate } = useQueryFeedbackList({
     from,
     to,
     rating,
+    status,
     limit: LIMIT,
     offset,
   });
@@ -83,6 +90,11 @@ export function LayoutFeedback() {
   const result = data?.result;
   const rows = result?.data ?? [];
   const summary = result?.summary;
+  const filtered = !!rating || !!status;
+
+  const onFollowUp = async (feedback: FeedbackEntry) => {
+    if (await dialogFollowUp.show({ feedback })) mutate();
+  };
 
   return (
     <div className="w-full flex flex-col gap-4">
@@ -102,198 +114,223 @@ export function LayoutFeedback() {
             })
           }
         />
-        <Select
-          value={rating ? String(rating) : ALL}
-          onValueChange={(v) => setParams({ rating: v === ALL ? null : v })}
-        >
-          <SelectTrigger
-            aria-label={t("filters.rating")}
-            className="h-8 w-auto min-w-[150px] gap-2 text-xs"
-          >
-            <span className="text-muted-foreground">
-              {t("filters.rating")}:
-            </span>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL} className="text-xs">
-              {t("filters.all")}
-            </SelectItem>
-            {RATINGS.map((r) => (
-              <SelectItem key={r} value={String(r)} className="text-xs">
-                {t("public.stars", { count: r })}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
       </div>
 
-      {isLoading ? (
-        <LoadingState label={t("loading")} />
-      ) : error || !result || !summary ? (
-        <EmptyState title={t("loadFailed")} />
-      ) : (
-        <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <SummaryCard
-              label={t("summary.average")}
-              value={summary.count ? summary.average.toFixed(1) : "–"}
-              sub={
-                summary.count && summary.previousAverage !== null
-                  ? t("summary.previous", {
-                      value: summary.previousAverage.toFixed(1),
-                    })
-                  : undefined
-              }
+      <Tabs defaultValue="responses">
+        <TabsList>
+          <TabsTrigger value="responses">{t("tabs.responses")}</TabsTrigger>
+          <TabsTrigger value="reports">{t("tabs.reports")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="responses" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              label={t("filters.rating")}
+              value={rating ? String(rating) : undefined}
+              options={RATINGS.map((r) => ({
+                value: String(r),
+                label: t("public.stars", { count: r }),
+              }))}
+              onChange={(v) => setParams({ rating: v })}
             />
-            <SummaryCard
-              label={t("summary.count")}
-              value={String(summary.count)}
-              sub={t("summary.paidOrders", { count: summary.orderCount })}
-            />
-            <SummaryCard
-              label={t("summary.low")}
-              value={String(summary.lowCount)}
-              sub={
-                summary.count
-                  ? t("summary.lowShare", {
-                      percent: Math.round(
-                        (summary.lowCount / summary.count) * 100,
-                      ),
-                    })
-                  : undefined
-              }
+            <FilterSelect
+              label={t("filters.status")}
+              value={status}
+              options={FEEDBACK_STATUSES.map((s) => ({
+                value: s,
+                label: t(`status.${s}`),
+              }))}
+              onChange={(v) => setParams({ status: v })}
             />
           </div>
-
-          {summary.count > 0 && (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              <Card>
-                <CardContent className="p-4">
-                  <h2 className="mb-2 text-sm font-medium">
-                    {t("breakdown.ratings")}
-                  </h2>
-                  {summary.byRating.map((r) => (
-                    <button
-                      key={r.rating}
-                      type="button"
-                      aria-pressed={rating === r.rating}
-                      onClick={() =>
-                        setParams({
-                          rating: rating === r.rating ? null : String(r.rating),
+          {isLoading ? (
+            <LoadingState label={t("loading")} />
+          ) : error || !result || !summary ? (
+            <EmptyState title={t("loadFailed")} />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <SummaryCard
+                  label={t("summary.average")}
+                  value={summary.count ? summary.average.toFixed(1) : "–"}
+                  sub={
+                    summary.count && summary.previousAverage !== null
+                      ? t("summary.previous", {
+                          value: summary.previousAverage.toFixed(1),
                         })
-                      }
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded px-2 py-1 text-xs hover:bg-muted",
-                        rating === r.rating && "bg-muted font-medium",
-                      )}
-                    >
-                      <span className="w-14 shrink-0 text-left">
-                        {t("public.stars", { count: r.rating })}
-                      </span>
-                      <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className={cn(
-                            "block h-full rounded-full",
-                            r.rating <= FEEDBACK_LOW_RATING
-                              ? "bg-destructive"
-                              : "bg-warning",
-                          )}
-                          style={{ width: `${(r.count / summary.count) * 100}%` }}
-                        />
-                      </span>
-                      <span className="w-8 shrink-0 text-right tabular-nums">
-                        {r.count}
-                      </span>
-                    </button>
-                  ))}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="p-4">
-                  <h2 className="mb-2 text-sm font-medium">
-                    {t("breakdown.topics")}
-                  </h2>
-                  {summary.byTag.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      {t("breakdown.noTopics")}
-                    </p>
-                  ) : (
-                    summary.byTag.map((topic) => (
-                      <div
-                        key={topic.tag}
-                        className="flex items-center justify-between gap-3 px-2 py-1 text-xs"
-                      >
-                        <span>{t(`tags.${topic.tag}`)}</span>
-                        <span className="text-muted-foreground tabular-nums">
-                          {t("breakdown.mentions", { count: topic.count })}
-                          {topic.lowCount > 0 && (
-                            <span className="ml-2 text-destructive">
-                              {t("breakdown.low", { count: topic.lowCount })}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
-
-          <Card>
-            <CardContent className="pt-6">
-              {rows.length === 0 ? (
-                <EmptyState
-                  title={t(rating ? "empty.filtered" : "empty.title")}
-                  description={rating ? undefined : t("empty.description")}
+                      : undefined
+                  }
                 />
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      {(
-                        ["rating", "comment", "order", "staff", "total"] as const
-                      ).map((column) => (
-                        <TableHead
-                          key={column}
+                <SummaryCard
+                  label={t("summary.count")}
+                  value={String(summary.count)}
+                  sub={t("summary.paidOrders", { count: summary.orderCount })}
+                />
+                <SummaryCard
+                  label={t("summary.low")}
+                  value={String(summary.lowCount)}
+                  sub={
+                    summary.count
+                      ? t("summary.lowShare", {
+                          percent: Math.round(
+                            (summary.lowCount / summary.count) * 100,
+                          ),
+                          open: summary.openCount,
+                        })
+                      : undefined
+                  }
+                />
+              </div>
+
+              {summary.count > 0 && (
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <Card>
+                    <CardContent className="p-4">
+                      <h2 className="mb-2 text-sm font-medium">
+                        {t("breakdown.ratings")}
+                      </h2>
+                      {summary.byRating.map((r) => (
+                        <button
+                          key={r.rating}
+                          type="button"
+                          aria-pressed={rating === r.rating}
+                          onClick={() =>
+                            setParams({
+                              rating: rating === r.rating ? null : String(r.rating),
+                            })
+                          }
                           className={cn(
-                            "text-xs",
-                            column === "total" && "text-right",
+                            "flex w-full items-center gap-3 rounded px-2 py-1 text-xs hover:bg-muted",
+                            rating === r.rating && "bg-muted font-medium",
                           )}
                         >
-                          {t(`table.${column}`)}
-                        </TableHead>
+                          <span className="w-14 shrink-0 text-left">
+                            {t("public.stars", { count: r.rating })}
+                          </span>
+                          <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                            <span
+                              className={cn(
+                                "block h-full rounded-full",
+                                r.rating <= FEEDBACK_LOW_RATING
+                                  ? "bg-destructive"
+                                  : "bg-warning",
+                              )}
+                              style={{ width: `${(r.count / summary.count) * 100}%` }}
+                            />
+                          </span>
+                          <span className="w-8 shrink-0 text-right tabular-nums">
+                            {r.count}
+                          </span>
+                        </button>
                       ))}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => (
-                      <FeedbackRow key={row.id} row={row} />
-                    ))}
-                  </TableBody>
-                </Table>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-4">
+                      <h2 className="mb-2 text-sm font-medium">
+                        {t("breakdown.topics")}
+                      </h2>
+                      {summary.byTag.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          {t("breakdown.noTopics")}
+                        </p>
+                      ) : (
+                        summary.byTag.map((topic) => (
+                          <div
+                            key={topic.tag}
+                            className="flex items-center justify-between gap-3 px-2 py-1 text-xs"
+                          >
+                            <span>{t(`tags.${topic.tag}`)}</span>
+                            <span className="text-muted-foreground tabular-nums">
+                              {t("breakdown.mentions", { count: topic.count })}
+                              {topic.lowCount > 0 && (
+                                <span className="ml-2 text-destructive">
+                                  {t("breakdown.low", { count: topic.lowCount })}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
               )}
-            </CardContent>
-            {rows.length > 0 && (
-              <CardFooter>
-                <Pagination
-                  limit={LIMIT}
-                  offset={offset}
-                  totalPerPage={rows.length}
-                  total={result.total}
-                  text={t("title")}
-                />
-              </CardFooter>
-            )}
-          </Card>
-        </>
-      )}
+
+              <Card>
+                <CardContent className="pt-6">
+                  {rows.length === 0 ? (
+                    <EmptyState
+                      title={t(filtered ? "empty.filtered" : "empty.title")}
+                      description={filtered ? undefined : t("empty.description")}
+                    />
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          {(
+                            [
+                            "rating",
+                            "comment",
+                            "order",
+                            "staff",
+                            "total",
+                            "followUp",
+                          ] as const
+                          ).map((column) => (
+                            <TableHead
+                              key={column}
+                              className={cn(
+                                "text-xs",
+                                column === "total" && "text-right",
+                              )}
+                            >
+                              {t(`table.${column}`)}
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {rows.map((row) => (
+                          <FeedbackRow
+                            key={row.id}
+                            row={row}
+                            onFollowUp={allowUpdate ? onFollowUp : undefined}
+                          />
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+                {rows.length > 0 && (
+                  <CardFooter>
+                    <Pagination
+                      limit={LIMIT}
+                      offset={offset}
+                      totalPerPage={rows.length}
+                      total={result.total}
+                      text={t("title")}
+                    />
+                  </CardFooter>
+                )}
+              </Card>
+            </>
+          )}
+        </TabsContent>
+        <TabsContent value="reports">
+          <FeedbackReports from={from} to={to} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
 
-function FeedbackRow({ row }: { row: FeedbackEntry }) {
+function FeedbackRow({
+  row,
+  onFollowUp,
+}: {
+  row: FeedbackEntry;
+  onFollowUp?: (row: FeedbackEntry) => void;
+}) {
   const t = useTranslations("feedback");
   const { formatForDisplay } = useCurrencyFormat();
   const { order } = row;
@@ -387,7 +424,84 @@ function FeedbackRow({ row }: { row: FeedbackEntry }) {
       <TableCell className="text-right font-medium whitespace-nowrap">
         {order ? formatForDisplay(order.totalAmount) : "–"}
       </TableCell>
+      <TableCell className="min-w-[150px] max-w-xs text-xs">
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "rounded-full border px-2 py-0.5 whitespace-nowrap",
+              row.status === "resolved" &&
+                "border-success/30 bg-success/10 text-success",
+              row.status === "in_progress" &&
+                "border-warning/30 bg-warning/10 text-warning",
+              row.status === "new" &&
+                row.rating <= FEEDBACK_LOW_RATING &&
+                "border-destructive/30 bg-destructive/10 text-destructive",
+            )}
+          >
+            {t(`status.${row.status}`)}
+          </span>
+          {onFollowUp && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => onFollowUp(row)}
+            >
+              {t("followUp.edit")}
+            </button>
+          )}
+        </div>
+        {row.managerNote && (
+          <p className="mt-1 whitespace-pre-wrap break-words">
+            {row.managerNote}
+          </p>
+        )}
+        {row.handledAt && (
+          <p className="mt-1 text-muted-foreground">
+            {[row.handledBy, moment(row.handledAt).format("DD MMM, HH:mm")]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
+      </TableCell>
     </TableRow>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value?: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string | null) => void;
+}) {
+  const t = useTranslations("feedback");
+  return (
+    <Select
+      value={value ?? ALL}
+      onValueChange={(v) => onChange(v === ALL ? null : v)}
+    >
+      <SelectTrigger
+        aria-label={label}
+        className="h-8 w-auto min-w-[150px] gap-2 text-xs"
+      >
+        <span className="text-muted-foreground">{label}:</span>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL} className="text-xs">
+          {t("filters.all")}
+        </SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value} className="text-xs">
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 

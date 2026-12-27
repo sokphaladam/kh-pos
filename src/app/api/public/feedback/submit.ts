@@ -3,12 +3,13 @@ import {
   SubmitFeedbackInput,
   submitFeedbackSchema,
 } from "@/classes/customer-feedback";
-import { FeedbackError } from "@/lib/feedback";
+import { sendLowRatingAlert } from "@/classes/feedback-alert";
+import { FEEDBACK_LOW_RATING, FeedbackError } from "@/lib/feedback";
 import { getClientIp } from "@/lib/server-functions/parse-user-agent";
 import { allowRequest } from "@/lib/server-functions/rate-limit";
 import withDatabaseApi from "@/lib/server-functions/with-database-api";
 import { ResponseType } from "@/lib/types";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 const MINUTE = 60_000;
 
@@ -38,5 +39,10 @@ export const submitFeedback = withDatabaseApi<
 
   const error = await new CustomerFeedbackService(db).submit(input.data);
   if (error) return refuse(error);
+
+  if (input.data.rating <= FEEDBACK_LOW_RATING) {
+    // After the reply, so the customer never waits for Telegram.
+    after(() => sendLowRatingAlert(db, input.data.orderId));
+  }
   return NextResponse.json({ success: true, result: null });
 });

@@ -1,9 +1,10 @@
 import {
-  canReadFeedback,
   CustomerFeedbackService,
   FeedbackEntry,
   FeedbackSummary,
+  hasFeedbackPermission,
 } from "@/classes/customer-feedback";
+import { FEEDBACK_STATUSES } from "@/lib/feedback";
 import withAuthApi from "@/lib/server-functions/with-auth-api";
 import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -15,6 +16,7 @@ const feedbackListInput = z.object({
   from: date.optional(),
   to: date.optional(),
   rating: z.coerce.number().int().min(1).max(5).optional(),
+  status: z.enum(FEEDBACK_STATUSES).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -34,7 +36,7 @@ export const getFeedbackList = withAuthApi<
   FeedbackListInput
 >(async ({ db, userAuth, searchParams }) => {
   const user = userAuth.admin!;
-  if (!canReadFeedback(user)) {
+  if (!hasFeedbackPermission(user, "read")) {
     return NextResponse.json(
       { success: false, error: "Forbidden" },
       { status: 403 },
