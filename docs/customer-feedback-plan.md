@@ -72,7 +72,7 @@ There is no response-rate percentage: customers can rate days after paying, so a
 
 To set it up:
 
-1. Create a bot with @BotFather and set `TELEGRAM_BOT_TOKEN` on the server.
+1. Create a bot with @BotFather and set `TELEGRAM_BOT_TOKEN` on the server. With Docker Compose it must also be listed under `environment` in `docker-compose.yml`, then the stack redeployed.
 2. Add the bot to the branch's Telegram group.
 3. Put the group's chat ID in Settings > Feedback Telegram Alert.
 4. Send a 1-star test rating.
