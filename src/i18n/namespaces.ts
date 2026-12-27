@@ -21,6 +21,7 @@ export const namespaces = [
   "restaurant",
   "transaction",
   "waste",
+  "feedback",
   "stockCount",
   "stockVariance",
   "stockDashboard",

@@ -33,6 +33,7 @@ const segmentToNavKey: Record<string, string> = {
   return: "orderReturn",
   backlog: "backLog",
   shift: "shift",
+  feedback: "customerFeedback",
   supplier: "suppliers",
   "product-price": "supplierProductPrice",
   "purchase-order": "purchaseOrder",

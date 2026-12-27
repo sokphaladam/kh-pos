@@ -13,6 +13,7 @@ import {
   ReceiptPromotionFooterRow,
   ReceiptPromotionHeaderRow,
 } from "./receipt-promotion-rows";
+import { ReceiptFeedbackQr } from "./receipt-feedback-qr";
 
 export function TemplateIPrint({
   order: orderInput,
@@ -505,6 +506,11 @@ export function TemplateIPrint({
           >
             អរគុណ​ សូមអញ្ជើញមកម្តងទៀត!
           </div>
+          <ReceiptFeedbackQr
+            order={order.orderInfo}
+            isPaid={order.payments.length > 0}
+            settings={setting?.data?.result}
+          />
         </div>
         {(order?.orderInfo.printCount || 0) > 1 && (
           <div>

@@ -1,0 +1,57 @@
+import type { SubmitFeedbackInput } from "@/classes/customer-feedback";
+import { ResponseType } from "@/lib/types";
+import type {
+  FeedbackListInput,
+  FeedbackListResult,
+} from "../api/feedback/get-feedback";
+import type { FeedbackFormResult } from "../api/public/feedback/get-form";
+import useSWRImmutable from "swr/immutable";
+import useSWRMutation from "swr/mutation";
+import { useGenericSWR } from "./use-generic";
+
+// The public page uses plain requests: requestDatabase would send a staff login
+// saved on this phone, and go to the login page when that session has ended.
+async function publicRequest<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(
+    url,
+    body === undefined
+      ? undefined
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  return (await res.json()) as T;
+}
+
+export function useQueryFeedbackList(filter: FeedbackListInput) {
+  const params = new URLSearchParams();
+  Object.entries(filter).forEach(([key, value]) => {
+    if (value !== undefined) params.set(key, String(value));
+  });
+  return useGenericSWR<ResponseType<FeedbackListResult>>(
+    `/api/feedback?${params.toString()}`,
+  );
+}
+
+export function useQueryFeedbackForm(orderId: string) {
+  // Immutable: a refresh after sending would report "already sent".
+  return useSWRImmutable<ResponseType<FeedbackFormResult>>(
+    orderId
+      ? `/api/public/feedback?order=${encodeURIComponent(orderId)}`
+      : null,
+    publicRequest,
+  );
+}
+
+export function useSubmitFeedback() {
+  return useSWRMutation<
+    ResponseType<null>,
+    unknown,
+    string,
+    SubmitFeedbackInput
+  >("/api/public/feedback", (url: string, { arg }: { arg: SubmitFeedbackInput }) =>
+    publicRequest<ResponseType<null>>(url, arg),
+  );
+}

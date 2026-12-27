@@ -27,6 +27,7 @@ export type Resource =
   | "production"
   | "transaction"
   | "waste"
+  | "feedback"
   | "backlog"
   | "expiry"
   | "restaurant"
@@ -84,6 +85,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Resource, Action[]> = {
   production: actions,
   transaction: actions,
   waste: actions,
+  feedback: actions,
   backlog: actions,
   expiry: actions,
   restaurant: actions,

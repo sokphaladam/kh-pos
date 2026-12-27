@@ -1,0 +1,80 @@
+{
+  "title": "Customer Feedback",
+  "description": "Ratings customers left by scanning the QR code on their receipt",
+  "loading": "Loading…",
+  "loadFailed": "Could not load feedback",
+  "filters": {
+    "rating": "Rating",
+    "all": "All"
+  },
+  "summary": {
+    "average": "Average rating",
+    "count": "Responses",
+    "low": "Low ratings (1–2 stars)",
+    "previous": "Previous period: {value}",
+    "lowShare": "{percent}% of responses",
+    "paidOrders": "{count, plural, one {# paid order} other {# paid orders}} in this period"
+  },
+  "table": {
+    "rating": "Rating",
+    "comment": "Feedback",
+    "order": "Order",
+    "staff": "Staff",
+    "total": "Bill total"
+  },
+  "empty": {
+    "title": "No feedback yet",
+    "description": "Turn on the Feedback QR setting to print the QR code on receipts",
+    "filtered": "No feedback with this rating"
+  },
+  "tags": {
+    "service": "Service",
+    "price": "Price",
+    "quality": "Quality",
+    "cleanliness": "Cleanliness",
+    "waiting_time": "Waiting time"
+  },
+  "public": {
+    "question": "How was your visit?",
+    "stars": "{count, plural, one {# star} other {# stars}}",
+    "pickRating": "Please choose a star rating",
+    "tags": "What is your rating about?",
+    "comment": "Comment (optional)",
+    "phone": "Phone number (optional)",
+    "phoneHint": "Only if you want us to contact you",
+    "send": "Send",
+    "sending": "Sending…",
+    "thanksTitle": "Thank you!",
+    "thanksText": "We have received your feedback."
+  },
+  "errors": {
+    "not_found": "We couldn't find this receipt.",
+    "expired": "This receipt is too old to rate.",
+    "already_sent": "We have already received feedback for this receipt. Thank you!",
+    "invalid_phone": "Please check the phone number.",
+    "invalid": "Please check your answers and try again.",
+    "too_many": "Too many attempts. Please wait a minute and try again.",
+    "failed": "Something went wrong. Please try again."
+  },
+  "noComment": "No comment",
+  "breakdown": {
+    "ratings": "Ratings",
+    "topics": "What customers mention",
+    "noTopics": "No topics chosen in this period",
+    "mentions": "{count, plural, one {# mention} other {# mentions}}",
+    "low": "{count} low"
+  },
+  "order": {
+    "view": "View order",
+    "table": "Table {name}",
+    "paidAt": "Paid {time}",
+    "more": "+{count} more",
+    "cashier": "Cashier: {name}",
+    "served": {
+      "dine_in": "Dine in",
+      "take_away": "Take away",
+      "food_delivery": "Delivery",
+      "customer": "Customer order"
+    }
+  }
+}

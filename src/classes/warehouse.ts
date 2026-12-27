@@ -296,6 +296,11 @@ export class WarehouseService {
           option: "RTB",
           value: "",
         },
+        {
+          warehouse: warehouseId,
+          option: "FEEDBACK_QR",
+          value: "0",
+        },
       ];
 
       // default exchange rate for main warehouse

@@ -492,6 +492,23 @@ L-POS is a comprehensive Point of Sale system supporting:
 
 ---
 
+### customer_feedback
+
+**Purpose:** Ratings left through the QR code on a paid receipt, one per order
+
+| Column       | Type             | Key | Description                             |
+| ------------ | ---------------- | --- | --------------------------------------- |
+| id           | varchar(50)      | PK  | Feedback ID                             |
+| warehouse_id | varchar(50)      | FK  | Branch                                  |
+| order_id     | varchar(50)      | UK  | Rated order                             |
+| rating       | tinyint unsigned |     | 1 to 5                                  |
+| tags         | json             |     | Codes from `src/lib/feedback.ts`        |
+| comment      | varchar(1000)    |     | Optional comment                        |
+| phone        | varchar(20)      |     | Optional, only for calling the customer |
+| created_at   | datetime         |     | Submitted timestamp                     |
+
+---
+
 ### order_status_log
 
 **Purpose:** Order lifecycle audit trail
