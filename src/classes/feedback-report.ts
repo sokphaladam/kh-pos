@@ -1,12 +1,7 @@
-import {
-  table_customer_feedback,
-  table_order_payment,
-  table_user,
-  table_warehouse,
-} from "@/generated/tables";
+import { table_warehouse } from "@/generated/tables";
 import { FEEDBACK_LOW_RATING } from "@/lib/feedback";
 import { UserInfo } from "@/lib/server-functions/get-auth-from-token";
-import { Knex } from "knex";
+import knex, { Knex } from "knex";
 
 export interface FeedbackReportRow {
   id: string | null;
@@ -21,17 +16,20 @@ export interface FeedbackReportRow {
 }
 
 export interface FeedbackReport {
-  byCashier: FeedbackReportRow[];
+  /** Null when the period holds too much feedback to look up every cashier. */
+  byCashier: FeedbackReportRow[] | null;
   /** Null for users who may only see their own branch. */
   byBranch: FeedbackReportRow[] | null;
 }
 
-type Answer = Pick<
-  table_customer_feedback,
-  "warehouse_id" | "order_id" | "rating" | "status"
->;
-
-const CHUNK = 1000;
+/** Totals of one cashier or branch, counted by the database. */
+interface Totals {
+  id: string | null;
+  count: number;
+  average: string | null;
+  low: string | null;
+  open: string | null;
+}
 
 /** Owners and main-branch users compare all branches. */
 export function canCompareBranches(user: UserInfo): boolean {
@@ -41,29 +39,23 @@ export function canCompareBranches(user: UserInfo): boolean {
 function toRow(
   id: string | null,
   name: string | null,
-  answers: Answer[],
+  totals?: Totals,
 ): FeedbackReportRow {
-  const low = answers.filter((a) => a.rating <= FEEDBACK_LOW_RATING);
   return {
     id,
     name,
-    count: answers.length,
-    average: answers.length
-      ? answers.reduce((sum, a) => sum + a.rating, 0) / answers.length
-      : null,
-    lowCount: low.length,
-    openCount: low.filter((a) => a.status !== "resolved").length,
+    count: Number(totals?.count ?? 0),
+    average: totals?.average == null ? null : Number(totals.average),
+    lowCount: Number(totals?.low ?? 0),
+    openCount: Number(totals?.open ?? 0),
   };
 }
 
-function groupBy(answers: Answer[], keyOf: (a: Answer) => string | null) {
-  const groups = new Map<string | null, Answer[]>();
-  answers.forEach((a) => {
-    const key = keyOf(a);
-    groups.set(key, [...(groups.get(key) ?? []), a]);
-  });
-  return groups;
-}
+/**
+ * Stops a report that takes too long, in the database as well, so it can't slow
+ * down sales.
+ */
+const REPORT_TIMEOUT = 10_000;
 
 /** Most responses first. */
 const byCount = (a: FeedbackReportRow, b: FeedbackReportRow) =>
@@ -76,75 +68,84 @@ export class FeedbackReportService {
   ) {}
 
   async report(from: string, to: string): Promise<FeedbackReport> {
-    const warehouseId = this.user.currentWarehouseId!;
-    const allBranches = canCompareBranches(this.user);
-
-    const query = this.db
-      .table("customer_feedback")
-      .where("created_at", ">=", `${from} 00:00:00`)
-      .where("created_at", "<=", `${to} 23:59:59`);
-    if (!allBranches) query.where("warehouse_id", warehouseId);
-    const answers = await query.select<Answer[]>(
-      "warehouse_id",
-      "order_id",
-      "rating",
-      "status",
-    );
-
-    const [byCashier, byBranch] = await Promise.all([
-      this.byCashier(answers.filter((a) => a.warehouse_id === warehouseId)),
-      allBranches ? this.byBranch(answers) : null,
-    ]);
+    // One after the other: each report then holds a single database connection,
+    // so several managers can't use up the ones that sales need.
+    const byBranch = canCompareBranches(this.user)
+      ? await this.byBranch(from, to)
+      : null;
+    const byCashier = await this.byCashier(from, to).catch((error) => {
+      if (error instanceof knex.KnexTimeoutError) return null;
+      throw error;
+    });
     return { byCashier, byBranch };
   }
 
-  /** The cashier is whoever took the order's first payment. */
-  private async byCashier(answers: Answer[]): Promise<FeedbackReportRow[]> {
-    const cashiers = new Map<string, string>();
-    for (let i = 0; i < answers.length; i += CHUNK) {
-      const payments: Pick<table_order_payment, "order_id" | "created_by">[] =
-        await this.db
-          .table("order_payment")
-          .whereIn(
-            "order_id",
-            answers.slice(i, i + CHUNK).map((a) => a.order_id),
-          )
-          .whereNull("deleted_at")
-          .orderBy("created_at")
-          .select("order_id", "created_by");
-      payments.forEach((p) => {
-        if (p.order_id && p.created_by && !cashiers.has(p.order_id)) {
-          cashiers.set(p.order_id, p.created_by);
-        }
-      });
-    }
-
-    const users: Pick<table_user, "id" | "fullname">[] = await this.db
-      .table("user")
-      .whereIn("id", Array.from(new Set(Array.from(cashiers.values()))))
-      .select("id", "fullname");
-    const names = new Map(users.map((u) => [u.id, u.fullname]));
-
-    // Unknown users share the "no cashier" row.
-    const groups = groupBy(answers, (a) => {
-      const id = cashiers.get(a.order_id);
-      return id && names.has(id) ? id : null;
-    });
-    return Array.from(groups.entries())
-      .map(([id, group]) =>
-        toRow(id, id ? (names.get(id) ?? null) : null, group),
-      )
-      .sort(byCount);
+  private inPeriod(warehouseIds: string[], from: string, to: string) {
+    return this.db
+      .table("customer_feedback as f")
+      .whereIn("f.warehouse_id", warehouseIds)
+      .where("f.created_at", ">=", `${from} 00:00:00`)
+      .where("f.created_at", "<=", `${to} 23:59:59`);
   }
 
-  private async byBranch(answers: Answer[]): Promise<FeedbackReportRow[]> {
+  private totals() {
+    return [
+      this.db.raw("COUNT(*) as count"),
+      // rating * 1.0000 keeps enough decimals in the average.
+      this.db.raw("AVG(rating * 1.0000) as average"),
+      this.db.raw("SUM(rating <= ?) as low", [FEEDBACK_LOW_RATING]),
+      this.db.raw("SUM(rating <= ? AND status <> 'resolved') as open", [
+        FEEDBACK_LOW_RATING,
+      ]),
+    ];
+  }
+
+  /** The cashier is whoever took the order's first payment. */
+  private async byCashier(
+    from: string,
+    to: string,
+  ): Promise<FeedbackReportRow[]> {
+    const cashier = this.db
+      .table("order_payment as p")
+      .whereRaw("p.order_id = f.order_id")
+      .whereNull("p.deleted_at")
+      .where("p.created_by", "<>", "")
+      .orderBy("p.created_at")
+      .limit(1)
+      .select("p.created_by");
+    const answers = this.inPeriod([this.user.currentWarehouseId!], from, to)
+      .select("f.rating", "f.status", cashier.as("cashier"))
+      .as("answers");
+    // Unknown users share the "no cashier" row.
+    const rows: (Totals & { name: string | null })[] = await this.db
+      .from(answers)
+      .leftJoin("user as u", "u.id", "answers.cashier")
+      .groupBy("u.id", "u.fullname")
+      .select("u.id", "u.fullname as name", ...this.totals())
+      .timeout(REPORT_TIMEOUT, { cancel: true });
+    return rows.map((row) => toRow(row.id, row.name, row)).sort(byCount);
+  }
+
+  private async byBranch(
+    from: string,
+    to: string,
+  ): Promise<FeedbackReportRow[]> {
     const warehouses: Pick<table_warehouse, "id" | "name">[] = await this.db
       .table("warehouse")
       .where((qb) => qb.whereNull("is_deleted").orWhere("is_deleted", 0))
       .select("id", "name");
-    const groups = groupBy(answers, (a) => a.warehouse_id);
+    // Listing the branches lets the query use the index that starts with them.
+    const rows: Totals[] = await this.inPeriod(
+      warehouses.map((w) => w.id!),
+      from,
+      to,
+    )
+      .groupBy("f.warehouse_id")
+      .select("f.warehouse_id as id", ...this.totals())
+      .timeout(REPORT_TIMEOUT, { cancel: true });
+    const totals = new Map(rows.map((row) => [row.id, row]));
     return warehouses
-      .map((w) => toRow(w.id!, w.name, groups.get(w.id!) ?? []))
+      .map((w) => toRow(w.id!, w.name, totals.get(w.id!)))
       .sort(byCount);
   }
 }

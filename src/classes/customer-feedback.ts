@@ -138,28 +138,36 @@ export function parsePhotos(
   return Array.isArray(list) ? list : [];
 }
 
+/** Responses with the same rating, tags and state, counted by the database. */
+interface AnswerGroup {
+  rating: number;
+  resolved: number;
+  tag_list: string | null;
+  count: number;
+}
+
 function summarize(
-  answers: Pick<table_customer_feedback, "rating" | "tags" | "status">[],
+  groups: AnswerGroup[],
 ): Omit<FeedbackSummary, "orderCount" | "previousAverage"> {
-  const count = answers.length;
+  const total = (list: AnswerGroup[]) =>
+    list.reduce((sum, group) => sum + group.count, 0);
   const isLow = (a: { rating: number }) => a.rating <= FEEDBACK_LOW_RATING;
-  const tagged = answers.map((a) => ({
-    rating: a.rating,
-    tags: parseTags(a.tags),
-  }));
+  const count = total(groups);
+  const tagged = groups.map((g) => ({ ...g, tags: parseTags(g.tag_list) }));
   return {
-    average: count ? answers.reduce((sum, a) => sum + a.rating, 0) / count : 0,
+    average: count
+      ? groups.reduce((sum, g) => sum + g.rating * g.count, 0) / count
+      : 0,
     count,
-    lowCount: answers.filter(isLow).length,
-    openCount: answers.filter((a) => isLow(a) && a.status !== "resolved")
-      .length,
+    lowCount: total(groups.filter(isLow)),
+    openCount: total(groups.filter((g) => isLow(g) && !g.resolved)),
     byRating: [5, 4, 3, 2, 1].map((rating) => ({
       rating,
-      count: answers.filter((a) => a.rating === rating).length,
+      count: total(groups.filter((g) => g.rating === rating)),
     })),
     byTag: FEEDBACK_TAGS.map((tag) => {
-      const about = tagged.filter((a) => a.tags.includes(tag));
-      return { tag, count: about.length, lowCount: about.filter(isLow).length };
+      const about = tagged.filter((g) => g.tags.includes(tag));
+      return { tag, count: total(about), lowCount: total(about.filter(isLow)) };
     })
       .filter((t) => t.count > 0)
       .sort((a, b) => b.lowCount - a.lowCount || b.count - a.count),
@@ -218,7 +226,13 @@ export class CustomerFeedbackService {
     if (!check.ok) return { error: check.error };
 
     const id = generateId();
-    const photoUrls = await storePhotos(photos);
+    let photoUrls: string[];
+    try {
+      photoUrls = await storePhotos(photos);
+    } catch (error) {
+      console.error("Feedback photos not stored:", error);
+      return { error: "photo_failed" };
+    }
     try {
       await this.db.table("customer_feedback").insert({
         id,
@@ -283,20 +297,20 @@ export class CustomerFeedbackService {
     if (filter.from) paidOrders.where("paid_at", ">=", `${filter.from} 00:00:00`);
     if (filter.to) paidOrders.where("paid_at", "<=", `${filter.to} 23:59:59`);
 
-    const [rows, totalRow, answers, orderRow, previousAverage] =
+    const [rows, totalRow, groups, orderRow, previousAverage] =
       await Promise.all([
-        listed
-          .clone()
-          .orderBy("created_at", "desc")
-          .limit(filter.limit)
-          .offset(filter.offset)
-          .select<table_customer_feedback[]>("*"),
+        this.loadPage(listed.clone(), filter),
         listed.clone().count({ total: "*" }).first<{ total: number }>(),
+        // Counted in the database: a long period can hold too many rows to load.
         base
           .clone()
-          .select<
-            Pick<table_customer_feedback, "rating" | "tags" | "status">[]
-          >("rating", "tags", "status"),
+          .groupBy("rating", "resolved", "tag_list")
+          .select<AnswerGroup[]>(
+            "rating",
+            "tag_list",
+            this.db.raw("status = 'resolved' as resolved"),
+            this.db.raw("COUNT(*) as count"),
+          ),
         paidOrders.count({ total: "*" }).first<{ total: number }>(),
         this.previousAverage(inPeriod, filter),
       ]);
@@ -325,11 +339,29 @@ export class CustomerFeedbackService {
       data,
       total: Number(totalRow?.total ?? 0),
       summary: {
-        ...summarize(answers),
+        ...summarize(groups),
         orderCount: Number(orderRow?.total ?? 0),
         previousAverage,
       } satisfies FeedbackSummary,
     };
+  }
+
+  /** Finds the page in the index first, so late pages don't read every row. */
+  private async loadPage(
+    listed: Knex.QueryBuilder,
+    { limit, offset }: FeedbackFilter,
+  ): Promise<table_customer_feedback[]> {
+    const page: { id: string }[] = await listed
+      .orderBy("created_at", "desc")
+      .limit(limit)
+      .offset(offset)
+      .select("id");
+    const ids = page.map((row) => row.id);
+    const rows: table_customer_feedback[] = await this.db
+      .table("customer_feedback")
+      .whereIn("id", ids)
+      .select("*");
+    return rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   }
 
   /** Average of the equally long period just before the filtered one. */

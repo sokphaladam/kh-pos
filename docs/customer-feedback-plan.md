@@ -50,6 +50,17 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 `20261229090000_add_device_and_photos_to_customer_feedback.ts`
 
 - Adds `device_id` and `photos`, and replaces the unique key on `order_id` with one on `order_id` and `device_id`.
+- Adds `tag_list`, a text copy of `tags` kept by the database, and the index `idx_customer_feedback_list`. Together they let the admin list count a period without reading the table.
+
+## Performance
+
+Tested on a local MySQL 8.0 with a 128 MB buffer pool, 1 million orders and 1 million responses (600,000 in one branch).
+
+- Totals are counted in the database. Don't load a period's responses into the app: with that approach the year report did not finish and blocked every other request.
+- Queries on `customer_feedback` by branch and date should only filter, group and count columns in `idx_customer_feedback_list`. Any other column makes MySQL read the whole table for long periods.
+- The cashier report looks up one payment per response. It is cancelled after 10 seconds, and the page then asks for a shorter period. In the test that was roughly 37,000 responses.
+- Each report uses one database connection at a time, because the app has only 10.
+- The submit route refuses floods and requests over about 8 MB before reading them. Photo uploads give up after 20 seconds and the customer can send without photos.
 
 ## API
 

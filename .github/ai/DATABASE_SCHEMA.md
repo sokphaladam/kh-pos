@@ -507,6 +507,7 @@ L-POS is a comprehensive Point of Sale system supporting:
 | comment      | varchar(1000)    |     | Optional comment                        |
 | phone        | varchar(20)      |     | Optional, only for calling the customer |
 | photos       | json             |     | Links to up to 3 attached photos        |
+| tag_list     | varchar(255)     |     | Generated text copy of tags, for index  |
 | created_at   | datetime         |     | Submitted timestamp                     |
 | status       | varchar(20)      |     | new, in_progress, resolved              |
 | manager_note | varchar(1000)    |     | Internal follow-up note                 |

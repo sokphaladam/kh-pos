@@ -48,14 +48,16 @@ function ReportTable({
 }: {
   title: string;
   nameLabel: string;
-  rows: FeedbackReportRow[];
+  rows: FeedbackReportRow[] | null;
 }) {
   const t = useTranslations("feedback");
   return (
     <Card>
       <CardContent className="p-4">
         <h2 className="mb-2 text-sm font-medium">{title}</h2>
-        {rows.length === 0 ? (
+        {!rows ? (
+          <EmptyState title={t("report.tooLong")} />
+        ) : rows.length === 0 ? (
           <EmptyState title={t("report.empty")} />
         ) : (
           <Table>

@@ -22,6 +22,10 @@ export const FEEDBACK_PHOTOS_MAX = 3;
 /** Per photo, after the browser has shrunk it. */
 export const FEEDBACK_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
 
+/** Largest request the form can send: all photos as base64, plus the text. */
+export const FEEDBACK_REQUEST_MAX_BYTES =
+  FEEDBACK_PHOTOS_MAX * Math.ceil(FEEDBACK_PHOTO_MAX_BYTES / 3) * 4 + 20_000;
+
 /** Each device rates an order once; this stops someone faking many devices. */
 export const FEEDBACK_MAX_PER_ORDER = 20;
 
@@ -45,6 +49,7 @@ export type FeedbackError =
   | "already_sent"
   | "order_full"
   | "invalid_photo"
+  | "photo_failed"
   | "invalid_phone"
   | "invalid"
   | "too_many";

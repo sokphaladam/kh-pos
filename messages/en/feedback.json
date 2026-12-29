@@ -60,6 +60,7 @@
     "invalid_phone": "Please check the phone number.",
     "invalid": "Please check your answers and try again.",
     "too_many": "Too many attempts. Please wait a minute and try again.",
+    "photo_failed": "We couldn't upload your photos. Please try again, or remove them and send.",
     "failed": "Something went wrong. Please try again.",
     "order_full": "This receipt has already received the most feedback allowed. Thank you!",
     "invalid_photo": "This photo can't be used. Please try another one."
@@ -114,7 +115,8 @@
     "low": "Low ratings",
     "open": "Not resolved",
     "noCashier": "No cashier recorded",
-    "empty": "No feedback in this period"
+    "empty": "No feedback in this period",
+    "tooLong": "Too much feedback in this period. Please choose a shorter one."
   },
   "alert": {
     "title": "Low rating: {rating}/5 stars",

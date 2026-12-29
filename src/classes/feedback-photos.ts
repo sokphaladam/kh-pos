@@ -25,6 +25,8 @@ export async function storePhotos(photos: Buffer[]): Promise<string[]> {
           Body: bytes,
           ContentType: "image/jpeg",
         }),
+        // Without this a stuck photo server would keep requests open.
+        { abortSignal: AbortSignal.timeout(20_000) },
       );
       return `${process.env.PATH_UPLOAD}/${key}`;
     }),

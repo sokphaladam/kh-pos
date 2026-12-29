@@ -32,6 +32,7 @@ const KNOWN_ERRORS = [
   "already_sent",
   "order_full",
   "invalid_photo",
+  "photo_failed",
   "invalid_phone",
   "invalid",
   "too_many",
