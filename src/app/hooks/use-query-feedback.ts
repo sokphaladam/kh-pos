@@ -50,11 +50,11 @@ export function useFollowUpFeedback(id: string) {
   );
 }
 
-export function useQueryFeedbackForm(orderId: string) {
+export function useQueryFeedbackForm(orderId: string, deviceId: string) {
   // Immutable: a refresh after sending would report "already sent".
   return useSWRImmutable<ResponseType<FeedbackFormResult>>(
     orderId
-      ? `/api/public/feedback?order=${encodeURIComponent(orderId)}`
+      ? `/api/public/feedback?${new URLSearchParams({ order: orderId, device: deviceId }).toString()}`
       : null,
     publicRequest,
   );

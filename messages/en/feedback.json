@@ -47,16 +47,22 @@
     "send": "Send",
     "sending": "Sending…",
     "thanksTitle": "Thank you!",
-    "thanksText": "We have received your feedback."
+    "thanksText": "We have received your feedback.",
+    "photos": "Photos (optional)",
+    "addPhoto": "Add photo",
+    "photosHint": "Up to {max} photos, for example of the problem or the bill",
+    "removePhoto": "Remove photo {number}"
   },
   "errors": {
     "not_found": "We couldn't find this receipt.",
     "expired": "This receipt is too old to rate.",
-    "already_sent": "We have already received feedback for this receipt. Thank you!",
+    "already_sent": "We have already received your feedback for this receipt. Thank you!",
     "invalid_phone": "Please check the phone number.",
     "invalid": "Please check your answers and try again.",
     "too_many": "Too many attempts. Please wait a minute and try again.",
-    "failed": "Something went wrong. Please try again."
+    "failed": "Something went wrong. Please try again.",
+    "order_full": "This receipt has already received the most feedback allowed. Thank you!",
+    "invalid_photo": "This photo can't be used. Please try another one."
   },
   "noComment": "No comment",
   "breakdown": {
@@ -113,6 +119,8 @@
   "alert": {
     "title": "Low rating: {rating}/5 stars",
     "invoice": "Invoice #{no}",
-    "hasPhone": "The customer left a phone number"
-  }
+    "hasPhone": "The customer left a phone number",
+    "hasPhotos": "{count, plural, one {# photo} other {# photos}} attached"
+  },
+  "photo": "Photo {number}"
 }

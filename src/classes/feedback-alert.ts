@@ -10,18 +10,18 @@ import { isTelegramConfigured, sendTelegramMessage } from "@/lib/telegram";
 import { Knex } from "knex";
 import { createTranslator } from "next-intl";
 import messages from "../../messages/km/feedback.json";
-import { parseTags } from "./customer-feedback";
+import { parsePhotos, parseTags } from "./customer-feedback";
 
 /**
  * Tells the branch's Telegram chat about a low rating. Runs after the feedback
  * is saved and never throws, so a Telegram problem can't lose feedback.
  */
-export async function sendLowRatingAlert(db: Knex, orderId: string) {
+export async function sendLowRatingAlert(db: Knex, feedbackId: string) {
   if (!isTelegramConfigured()) return;
   try {
     const feedback = await db
       .table<table_customer_feedback>("customer_feedback")
-      .where({ order_id: orderId })
+      .where({ id: feedbackId })
       .first();
     if (!feedback) return;
 
@@ -42,12 +42,13 @@ export async function sendLowRatingAlert(db: Knex, orderId: string) {
         .first("name"),
       db
         .table<table_customer_order>("customer_order")
-        .where({ order_id: orderId })
+        .where({ order_id: feedback.order_id })
         .first("invoice_no"),
     ]);
 
     const t = createTranslator({ locale: "km", messages });
     const tags = parseTags(feedback.tags).map((tag) => t(`tags.${tag}`));
+    const photoCount = parsePhotos(feedback.photos).length;
     const day = (Formatter.toDbDateTime(feedback.created_at) ?? "").slice(0, 10);
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/$/, "");
 
@@ -59,6 +60,7 @@ export async function sendLowRatingAlert(db: Knex, orderId: string) {
       feedback.comment && `\n${feedback.comment}\n`,
       // The number itself stays in the admin page.
       feedback.phone && t("alert.hasPhone"),
+      photoCount > 0 && t("alert.hasPhotos", { count: photoCount }),
       baseUrl &&
         `${baseUrl}/admin/feedback?from=${day}&to=${day}&rating=${feedback.rating}`,
     ];

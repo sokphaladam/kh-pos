@@ -6,7 +6,10 @@ import {
   FEEDBACK_COMMENT_MAX,
   FEEDBACK_DAYS,
   FEEDBACK_LOW_RATING,
+  FEEDBACK_MAX_PER_ORDER,
   FEEDBACK_NOTE_MAX,
+  FEEDBACK_PHOTO_MAX_BYTES,
+  FEEDBACK_PHOTOS_MAX,
   FEEDBACK_STATUSES,
   FEEDBACK_TAGS,
   FeedbackError,
@@ -19,13 +22,21 @@ import { UserInfo } from "@/lib/server-functions/get-auth-from-token";
 import { Knex } from "knex";
 import moment from "moment-timezone";
 import { z } from "zod";
+import { decodePhoto, storePhotos } from "./feedback-photos";
 
 export const submitFeedbackSchema = z.object({
   orderId: z.string().min(1).max(50),
+  /** Random id kept in the customer's browser. */
+  deviceId: z.string().uuid(),
   rating: z.number().int().min(1).max(5),
   tags: z.array(z.enum(FEEDBACK_TAGS)).max(FEEDBACK_TAGS.length).default([]),
   comment: z.string().trim().max(FEEDBACK_COMMENT_MAX).optional(),
   phone: z.string().trim().max(30).optional(),
+  /** JPEG pictures, base64 without the data URL prefix. */
+  photos: z
+    .array(z.string().max(Math.ceil(FEEDBACK_PHOTO_MAX_BYTES / 3) * 4))
+    .max(FEEDBACK_PHOTOS_MAX)
+    .default([]),
 });
 
 export type SubmitFeedbackInput = z.infer<typeof submitFeedbackSchema>;
@@ -53,6 +64,8 @@ export interface FeedbackEntry {
   tags: FeedbackTag[];
   comment: string | null;
   phone: string | null;
+  /** Links to the photos the customer attached. */
+  photos: string[];
   createdAt: string;
   status: FeedbackStatus;
   managerNote: string | null;
@@ -117,6 +130,14 @@ export function parseTags(
     : [];
 }
 
+export function parsePhotos(
+  photos: table_customer_feedback["photos"],
+): string[] {
+  const list: unknown =
+    typeof photos === "string" ? JSON.parse(photos) : photos;
+  return Array.isArray(list) ? list : [];
+}
+
 function summarize(
   answers: Pick<table_customer_feedback, "rating" | "tags" | "status">[],
 ): Omit<FeedbackSummary, "orderCount" | "previousAverage"> {
@@ -149,11 +170,11 @@ export class CustomerFeedbackService {
   constructor(protected db: Knex) {}
 
   /**
-   * Whether this order can still be rated: from the bill printed before payment
+   * Whether this device can still rate the order: from the bill printed before payment
    * until some days after it is paid. The order id is a random UUID printed only
    * on the customer's own bill, so knowing it is the proof.
    */
-  async checkOrder(orderId: string): Promise<OrderCheck> {
+  async checkOrder(orderId: string, deviceId: string): Promise<OrderCheck> {
     const order = await this.db
       .table<table_customer_order>("customer_order")
       .where({ order_id: orderId })
@@ -165,8 +186,13 @@ export class CustomerFeedbackService {
     const sent = await this.db
       .table<table_customer_feedback>("customer_feedback")
       .where({ order_id: orderId })
-      .first("id");
-    if (sent) return { ok: false, error: "already_sent", warehouseId };
+      .select("device_id");
+    if (sent.some((row) => row.device_id === deviceId)) {
+      return { ok: false, error: "already_sent", warehouseId };
+    }
+    if (sent.length >= FEEDBACK_MAX_PER_ORDER) {
+      return { ok: false, error: "order_full", warehouseId };
+    }
 
     const since =
       Formatter.toDbDateTime(order.paid_at ?? order.created_at) ?? "";
@@ -176,34 +202,44 @@ export class CustomerFeedbackService {
     return { ok: true, warehouseId };
   }
 
-  /** Saves the feedback, or returns why it was refused. */
-  async submit(input: SubmitFeedbackInput): Promise<FeedbackError | null> {
+  /** Saves the feedback and returns its id, or why it was refused. */
+  async submit(
+    input: SubmitFeedbackInput,
+  ): Promise<{ id: string } | { error: FeedbackError }> {
     if (input.phone && !Formatter.isValidPhone(input.phone)) {
-      return "invalid_phone";
+      return { error: "invalid_phone" };
     }
+    const photos = input.photos
+      .map(decodePhoto)
+      .filter((photo) => photo !== null);
+    if (photos.length < input.photos.length) return { error: "invalid_photo" };
 
-    const check = await this.checkOrder(input.orderId);
-    if (!check.ok) return check.error;
+    const check = await this.checkOrder(input.orderId, input.deviceId);
+    if (!check.ok) return { error: check.error };
 
+    const id = generateId();
+    const photoUrls = await storePhotos(photos);
     try {
       await this.db.table("customer_feedback").insert({
-        id: generateId(),
+        id,
         warehouse_id: check.warehouseId,
         order_id: input.orderId,
+        device_id: input.deviceId,
         rating: input.rating,
         tags: JSON.stringify(Array.from(new Set(input.tags))),
         comment: input.comment || null,
         phone: input.phone ? Formatter.normalizePhone(input.phone) : null,
+        photos: photoUrls.length > 0 ? JSON.stringify(photoUrls) : null,
         created_at: Formatter.getNowDateTime(),
       });
     } catch (error) {
-      // Sent twice at the same moment: the unique order_id keeps the first.
+      // Sent twice at the same moment: the unique order and device keep the first.
       if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
-        return "already_sent";
+        return { error: "already_sent" };
       }
       throw error;
     }
-    return null;
+    return { id };
   }
 
   /** Returns false when the branch has no such feedback. */
@@ -276,6 +312,7 @@ export class CustomerFeedbackService {
       tags: parseTags(row.tags),
       comment: row.comment,
       phone: row.phone,
+      photos: parsePhotos(row.photos),
       createdAt: Formatter.toDbDateTime(row.created_at) ?? "",
       status: row.status,
       managerNote: row.manager_note,

@@ -32,6 +32,7 @@ import { endOfMonth, format, startOfMonth } from "date-fns";
 import { Phone, Star } from "lucide-react";
 import moment from "moment-timezone";
 import { useTranslations } from "next-intl";
+import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { dialogFollowUp } from "./dialog-follow-up";
@@ -368,6 +369,27 @@ function FeedbackRow({
           <p className="text-xs text-muted-foreground">
             {row.tags.map((tag) => t(`tags.${tag}`)).join(", ")}
           </p>
+        )}
+        {row.photos.length > 0 && (
+          <div className="mt-1 flex gap-2">
+            {row.photos.map((url, index) => (
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="relative h-14 w-14"
+              >
+                <Image
+                  src={url}
+                  alt={t("photo", { number: index + 1 })}
+                  fill
+                  unoptimized
+                  className="rounded border object-cover"
+                />
+              </a>
+            ))}
+          </div>
         )}
         {row.phone && (
           <a

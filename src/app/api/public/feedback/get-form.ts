@@ -15,10 +15,11 @@ export const getFeedbackForm = withDatabaseApi<
   unknown,
   unknown,
   ResponseType<FeedbackFormResult>,
-  { order?: string }
+  { order?: string; device?: string }
 >(async ({ db, searchParams }) => {
   const check = await new CustomerFeedbackService(db).checkOrder(
     searchParams?.order ?? "",
+    searchParams?.device ?? "",
   );
   const warehouse = check.warehouseId
     ? await db<table_warehouse>("warehouse")

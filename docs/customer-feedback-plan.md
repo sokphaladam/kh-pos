@@ -10,7 +10,7 @@ A customer scans a QR code on the bill or receipt and rates the visit on their p
 Bill is printed before payment, or receipt after it
   -> it has a QR code (if the branch has it turned on)
   -> customer opens /feedback?order=<order_id>
-  -> server checks the order: not cancelled or refunded, not older than 7 days, not rated yet
+  -> server checks the order: not cancelled or refunded, not older than 7 days, not rated yet by this device
   -> feedback is saved
   -> managers see it under Order Management > Customer Feedback
 ```
@@ -26,9 +26,11 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 
 ## Rules
 
-- One response per order, enforced by a unique key on `order_id`.
+- One response per device for each order, enforced by a unique key on `order_id` and `device_id`. Everyone at a table can rate the same bill from their own phone.
+- The device is a random ID kept in the browser. Another browser, private mode or cleared site data counts as a new device, so an order takes at most 20 responses.
+- Up to 3 photos are optional. The phone shrinks them to JPEG, which also removes the location, and they are sent with the form.
 - An order can be rated before it is paid, and until 7 days after payment (7 days after ordering while unpaid). Cancelled and refunded orders can't be rated.
-- The bill and the receipt carry the same QR code, so they share one response.
+- The bill and the receipt carry the same QR code, so a device can rate only one of them.
 - Rating is 1 to 5. Topics, comment (up to 1,000 characters) and phone number are optional.
 - The branch comes from the order, never from the form.
 - Rate limits per minute: 60 submissions per IP (customers on shop Wi-Fi share one) and 10 per order. They are kept in memory, so each app instance counts separately.
@@ -45,9 +47,13 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 - Adds `status`, `manager_note`, `handled_by` and `handled_at`.
 - Adds the setting `FEEDBACK_TELEGRAM_CHAT` to every branch, empty (off) by default.
 
+`20261229090000_add_device_and_photos_to_customer_feedback.ts`
+
+- Adds `device_id` and `photos`, and replaces the unique key on `order_id` with one on `order_id` and `device_id`.
+
 ## API
 
-- `GET /api/public/feedback?order=<id>`: shop name, and whether the form is open
+- `GET /api/public/feedback?order=<id>&device=<id>`: shop name, and whether the form is open
 - `POST /api/public/feedback`: save a response
 - `GET /api/feedback`: admin list and summary for the current branch; needs `read` on the `feedback` permission
 - `PUT /api/feedback/<id>`: status and manager note; needs `update`
@@ -58,7 +64,7 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 - **Receipt:** all four templates print the QR code, on the bill before payment and on the receipt. Reprints older than 7 days leave it out.
 - **Customer page:** Khmer by default, with an English switch.
 - **Admin summary:** average rating compared with the previous period, responses, paid orders, low ratings (1 or 2 stars), ratings chart and topics.
-- **Admin list:** comment, topics, phone, invoice, table, service type, items, staff, cashier and bill total. Filter by date, rating and status.
+- **Admin list:** comment, topics, photos, phone, invoice, table, service type, items, staff, cashier and bill total. Filter by date, rating and status.
 - **Follow-up:** each response is new, in progress or resolved, with an internal note and who changed it last.
 - **Reports tab:** responses, average, low and unresolved ratings, by cashier for the current branch and by branch. Only Owners and main-branch users see the branch comparison. The cashier is whoever took the first payment.
 
@@ -66,7 +72,7 @@ There is no response-rate percentage: customers can rate days after paying, so a
 
 ## Telegram alerts
 
-- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment and a link to the admin page. It says when the customer left a phone number, but not the number.
+- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment, number of photos and a link to the admin page. It says when the customer left a phone number, but not the number.
 - It is sent after the feedback is saved and the customer has their reply. If Telegram fails, the error goes to the server log and nothing is retried.
 - The bot token is the environment variable `TELEGRAM_BOT_TOKEN`. Don't store it in the `setting` table: the public invoice API returns those settings to anyone with a valid invoice link.
 
@@ -80,12 +86,14 @@ To set it up:
 ## Privacy
 
 - Phone numbers are shown only to users with the `feedback` permission. The API checks this as well as the page.
+- Photos are stored in the public `images` bucket under `feedback/` with a random name. Anyone who has a photo's link can open it.
 - The public submit route doesn't use `withAuthApi`, because that wrapper copies the request body, including the phone number, into the activity log.
 
 ## Main files
 
 - `src/classes/customer-feedback.ts`: rules and queries
 - `src/classes/feedback-report.ts`, `src/classes/feedback-alert.ts`: reports and Telegram alerts
+- `src/classes/feedback-photos.ts`, `src/lib/shrink-photo.ts`: checking, storing and shrinking photos
 - `src/lib/feedback.ts`: topics, the 7-day limit and other constants
 - `src/components/gui/feedback/`: customer page and admin page
 - `src/components/gui/pos/print/receipt-feedback-qr.tsx`: QR code on the receipt

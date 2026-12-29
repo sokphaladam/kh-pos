@@ -17,6 +17,14 @@ export const FEEDBACK_COMMENT_MAX = 1000;
 
 export const FEEDBACK_NOTE_MAX = 1000;
 
+/** Photos a customer can attach as proof. */
+export const FEEDBACK_PHOTOS_MAX = 3;
+/** Per photo, after the browser has shrunk it. */
+export const FEEDBACK_PHOTO_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Each device rates an order once; this stops someone faking many devices. */
+export const FEEDBACK_MAX_PER_ORDER = 20;
+
 /** Follow-up by a manager; labels under status.<code>. */
 export const FEEDBACK_STATUSES = ["new", "in_progress", "resolved"] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
@@ -35,6 +43,8 @@ export type FeedbackError =
   | "not_found"
   | "expired"
   | "already_sent"
+  | "order_full"
+  | "invalid_photo"
   | "invalid_phone"
   | "invalid"
   | "too_many";

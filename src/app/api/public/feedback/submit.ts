@@ -37,12 +37,12 @@ export const submitFeedback = withDatabaseApi<
     return refuse("too_many", 429);
   }
 
-  const error = await new CustomerFeedbackService(db).submit(input.data);
-  if (error) return refuse(error);
+  const saved = await new CustomerFeedbackService(db).submit(input.data);
+  if ("error" in saved) return refuse(saved.error);
 
   if (input.data.rating <= FEEDBACK_LOW_RATING) {
     // After the reply, so the customer never waits for Telegram.
-    after(() => sendLowRatingAlert(db, input.data.orderId));
+    after(() => sendLowRatingAlert(db, saved.id));
   }
   return NextResponse.json({ success: true, result: null });
 });
