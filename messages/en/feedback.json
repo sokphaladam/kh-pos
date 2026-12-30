@@ -118,5 +118,28 @@
     "hasPhone": "The customer left a phone number",
     "hasPhotos": "{count, plural, one {# photo} other {# photos}} attached"
   },
-  "photo": "Photo {number}"
+  "photo": "Photo {number}",
+  "delete": {
+    "action": "Delete",
+    "title": "Delete this feedback?",
+    "text": "It will no longer appear in the list, totals or reports.",
+    "done": "Feedback deleted",
+    "failed": "Could not delete the feedback"
+  },
+  "export": {
+    "action": "Download Excel",
+    "working": "Preparing file…",
+    "failed": "Could not download the Excel file",
+    "tooMany": "One file can hold up to {max} responses. Please choose a shorter period.",
+    "date": "Date",
+    "topics": "Topics",
+    "phone": "Phone",
+    "invoice": "Invoice",
+    "table": "Table",
+    "service": "Service type",
+    "items": "Items",
+    "handledBy": "Followed up by",
+    "handledAt": "Followed up at",
+    "openPhoto": "Open photo"
+  }
 }

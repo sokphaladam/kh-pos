@@ -128,6 +128,27 @@ async function sendRequest<ResponseType>(
   return json as ResponseType;
 }
 
+/** Downloads a file from an admin route, which answers errors with JSON. */
+export async function downloadFile(url: string, filename: string) {
+  const token: string = getAdminCookies()?.token || "";
+  const raw = await send(url, {
+    headers: { Authorization: `Bearer ${token}`, ...getDeviceHeaders() },
+  });
+  if (raw.status === 401) invalidateSession();
+  if (!raw.ok) {
+    const json = await raw.json().catch(() => null);
+    throw new Error(json?.error || "Download failed");
+  }
+
+  const objectUrl = URL.createObjectURL(await raw.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  // Some browsers start the download a moment after the click.
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
 export function streamFetcher(
   method: "GET" | "POST" | "DELETE" | "PUT" = "GET",
   key: string,

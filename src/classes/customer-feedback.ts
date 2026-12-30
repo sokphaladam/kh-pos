@@ -6,6 +6,7 @@ import {
 import {
   FEEDBACK_COMMENT_MAX,
   FEEDBACK_DAYS,
+  FEEDBACK_EXPORT_MAX,
   FEEDBACK_LOW_RATING,
   FEEDBACK_MAX_PER_ORDER,
   FEEDBACK_NOTE_MAX,
@@ -115,7 +116,7 @@ type OrderCheck =
 /** Feedback holds customer phone numbers, so the API checks too. */
 export function hasFeedbackPermission(
   user: UserInfo,
-  action: "read" | "update",
+  action: "read" | "update" | "delete",
   resource: "feedback" | "setting" = "feedback",
 ): boolean {
   if (user.role?.role === "OWNER") return true;
@@ -217,6 +218,7 @@ export class CustomerFeedbackService {
     if (!order) return { ok: false, error: "not_found" };
 
     const warehouseId = order.warehouse_id;
+    // Deleted feedback counts too: that device has already rated the order.
     const sent = await this.db
       .table<table_customer_feedback>("customer_feedback")
       .where({ order_id: orderId })
@@ -296,6 +298,7 @@ export class CustomerFeedbackService {
     const updated = await this.db
       .table("customer_feedback")
       .where({ id, warehouse_id: user.currentWarehouseId })
+      .whereNull("deleted_at")
       .update({
         status: input.status,
         manager_note: input.note || null,
@@ -305,21 +308,62 @@ export class CustomerFeedbackService {
     return updated > 0;
   }
 
+  /** Returns false when the branch has no such feedback. */
+  async delete(id: string, user: UserInfo): Promise<boolean> {
+    const deleted = await this.db
+      .table("customer_feedback")
+      .where({ id, warehouse_id: user.currentWarehouseId })
+      .whereNull("deleted_at")
+      .update({
+        deleted_at: Formatter.getNowDateTime(),
+        deleted_by: user.id,
+      });
+    return deleted > 0;
+  }
+
+  /** The branch's feedback in a period, without what was deleted. */
+  private inPeriod(warehouseId: string, from?: string, to?: string) {
+    const query = this.db
+      .table("customer_feedback")
+      .where("warehouse_id", warehouseId)
+      .whereNull("deleted_at");
+    if (from) query.where("created_at", ">=", `${from} 00:00:00`);
+    if (to) query.where("created_at", "<=", `${to} 23:59:59`);
+    return query;
+  }
+
+  private narrow(
+    query: Knex.QueryBuilder,
+    { rating, status }: Pick<FeedbackFilter, "rating" | "status">,
+  ) {
+    if (rating) query.where("rating", rating);
+    if (status) query.where("status", status);
+    return query;
+  }
+
+  /** One more than FEEDBACK_EXPORT_MAX when there are too many. */
+  async listForExport(
+    warehouseId: string,
+    filter: Omit<FeedbackFilter, "limit" | "offset">,
+  ): Promise<FeedbackEntry[]> {
+    const listed = this.narrow(
+      this.inPeriod(warehouseId, filter.from, filter.to),
+      filter,
+    );
+    const rows = await this.loadPage(listed, {
+      limit: FEEDBACK_EXPORT_MAX + 1,
+      offset: 0,
+    });
+    return this.toEntries(rows, await loadFeedbackTags(this.db, warehouseId));
+  }
+
   async list(warehouseId: string, filter: FeedbackFilter) {
-    const inPeriod = (from?: string, to?: string) => {
-      const query = this.db
-        .table("customer_feedback")
-        .where("warehouse_id", warehouseId);
-      if (from) query.where("created_at", ">=", `${from} 00:00:00`);
-      if (to) query.where("created_at", "<=", `${to} 23:59:59`);
-      return query;
-    };
+    const inPeriod = (from?: string, to?: string) =>
+      this.inPeriod(warehouseId, from, to);
 
     // The summary covers the whole period; the filters only narrow the list.
     const base = inPeriod(filter.from, filter.to);
-    const listed = base.clone();
-    if (filter.rating) listed.where("rating", filter.rating);
-    if (filter.status) listed.where("status", filter.status);
+    const listed = this.narrow(base.clone(), filter);
 
     const paidOrders = this.db
       .table("customer_order")
@@ -347,11 +391,27 @@ export class CustomerFeedbackService {
         loadFeedbackTags(this.db, warehouseId),
       ]);
 
+    return {
+      data: await this.toEntries(rows, branchTags),
+      total: Number(totalRow?.total ?? 0),
+      summary: {
+        ...summarize(groups, branchTags),
+        orderCount: Number(orderRow?.total ?? 0),
+        previousAverage,
+      } satisfies FeedbackSummary,
+    };
+  }
+
+  /** Adds the order and staff names to the stored rows. */
+  private async toEntries(
+    rows: table_customer_feedback[],
+    branchTags: FeedbackTag[],
+  ): Promise<FeedbackEntry[]> {
     const [orders, handlers] = await Promise.all([
       this.loadOrders(rows.map((row) => row.order_id)),
       this.loadUserNames(rows.map((row) => row.handled_by)),
     ]);
-    const data: FeedbackEntry[] = rows.map((row) => ({
+    return rows.map((row) => ({
       id: row.id,
       orderId: row.order_id,
       rating: row.rating,
@@ -366,22 +426,12 @@ export class CustomerFeedbackService {
       handledAt: Formatter.toDbDateTime(row.handled_at),
       order: orders.get(row.order_id) ?? null,
     }));
-
-    return {
-      data,
-      total: Number(totalRow?.total ?? 0),
-      summary: {
-        ...summarize(groups, branchTags),
-        orderCount: Number(orderRow?.total ?? 0),
-        previousAverage,
-      } satisfies FeedbackSummary,
-    };
   }
 
   /** Finds the page in the index first, so late pages don't read every row. */
   private async loadPage(
     listed: Knex.QueryBuilder,
-    { limit, offset }: FeedbackFilter,
+    { limit, offset }: Pick<FeedbackFilter, "limit" | "offset">,
   ): Promise<table_customer_feedback[]> {
     const page: { id: string }[] = await listed
       .orderBy("created_at", "desc")

@@ -84,6 +84,7 @@ export class FeedbackReportService {
     return this.db
       .table("customer_feedback as f")
       .whereIn("f.warehouse_id", warehouseIds)
+      .whereNull("f.deleted_at")
       .where("f.created_at", ">=", `${from} 00:00:00`)
       .where("f.created_at", "<=", `${to} 23:59:59`);
   }

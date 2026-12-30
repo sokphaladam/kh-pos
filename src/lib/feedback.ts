@@ -79,6 +79,9 @@ export const FEEDBACK_MAX_PER_ORDER = 20;
 export const FEEDBACK_STATUSES = ["new", "in_progress", "resolved"] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 
+/** Most responses in one Excel file. */
+export const FEEDBACK_EXPORT_MAX = 2000;
+
 /** Ratings up to this one count as low. */
 export const FEEDBACK_LOW_RATING = 2;
 

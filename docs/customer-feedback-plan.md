@@ -56,6 +56,11 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 
 - Adds the setting `FEEDBACK_TAGS` to every branch, empty by default, which means the built-in topics.
 
+`20261231090000_add_deleted_to_customer_feedback.ts`
+
+- Adds `deleted_at` and `deleted_by`, and replaces the list index with `idx_customer_feedback_active`, which also holds `deleted_at`.
+- Run it before deploying the code: the admin page filters on `deleted_at`.
+
 ## Topics
 
 - Each branch edits its own list in Settings > Feedback Topics, with an English and a Khmer name. The limit is 15.
@@ -67,7 +72,7 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 Tested on a local MySQL 8.0 with a 128 MB buffer pool, 1 million orders and 1 million responses (600,000 in one branch).
 
 - Totals are counted in the database. Don't load a period's responses into the app: with that approach the year report did not finish and blocked every other request.
-- Queries on `customer_feedback` by branch and date should only filter, group and count columns in `idx_customer_feedback_list`. Any other column makes MySQL read the whole table for long periods.
+- Queries on `customer_feedback` by branch and date should only filter, group and count columns in `idx_customer_feedback_active`. Any other column makes MySQL read the whole table for long periods.
 - The cashier report looks up one payment per response. It is cancelled after 10 seconds, and the page then asks for a shorter period. In the test that was roughly 37,000 responses.
 - Each report uses one database connection at a time, because the app has only 10.
 - The submit route refuses floods and requests over about 8 MB before reading them. Photo uploads give up after 20 seconds and the customer can send without photos.
@@ -78,6 +83,8 @@ Tested on a local MySQL 8.0 with a 128 MB buffer pool, 1 million orders and 1 mi
 - `POST /api/public/feedback`: save a response
 - `GET /api/feedback`: admin list and summary for the current branch; needs `read` on the `feedback` permission
 - `PUT /api/feedback/<id>`: status and manager note; needs `update`
+- `DELETE /api/feedback/<id>`: soft delete; needs `delete`. The customer's device still can't rate that order again, and the photos stay in storage
+- `GET /api/feedback/export`: the filtered list as an Excel file; needs `read`. Up to 2,000 responses and 40 MB of pictures (shrunk to 800 px), newest first. A photo past that, or one that can't be loaded, is a link
 - `GET /api/feedback/report`: totals by cashier and by branch; needs `read`
 
 ## Screens
@@ -124,7 +131,7 @@ To set it up:
 - [ ] Check which database `DB_MAIN` points to, then run `npm run migrate`
 - [ ] Set `NEXT_PUBLIC_BASE_URL` to the public address for the build, because the QR link uses it
 - [ ] Deploy to stage, after the migration
-- [ ] Give managers the `feedback` permission (`read`, plus `update` for follow-up)
+- [ ] Give managers the `feedback` permission (`read`, plus `update` for follow-up and `delete` to remove feedback)
 - [ ] Set up Telegram alerts (see above)
 - [ ] Turn on Settings > Feedback QR for one branch
 - [ ] Print a bill and a receipt on the real printer and scan them with an old and a new phone
