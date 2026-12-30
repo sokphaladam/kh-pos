@@ -1,6 +1,8 @@
 export interface table_customer_feedback {
   comment: string | null;
   created_at: string;
+  deleted_at: string | null;
+  deleted_by: string | null;
   device_id: string;
   handled_at: string | null;
   handled_by: string | null;

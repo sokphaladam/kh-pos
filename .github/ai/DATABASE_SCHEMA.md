@@ -513,6 +513,8 @@ L-POS is a comprehensive Point of Sale system supporting:
 | manager_note | varchar(1000)    |     | Internal follow-up note                 |
 | handled_by   | varchar(50)      | FK  | Last staff member to follow up          |
 | handled_at   | datetime         |     | Last follow-up                          |
+| deleted_at   | datetime         |     | Soft delete; hidden from lists, reports |
+| deleted_by   | varchar(50)      | FK  | Staff member who deleted it             |
 
 ---
 

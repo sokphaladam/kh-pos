@@ -1,5 +1,7 @@
 import type { FollowUpInput, SubmitFeedbackInput } from "@/classes/customer-feedback";
+import { downloadFile } from "@/lib/api";
 import { ResponseType } from "@/lib/types";
+import type { FeedbackExportInput } from "../api/feedback/export/export-feedback";
 import type {
   FeedbackListInput,
   FeedbackListResult,
@@ -28,13 +30,28 @@ async function publicRequest<T>(url: string, body?: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function useQueryFeedbackList(filter: FeedbackListInput) {
+function toQuery(input: FeedbackListInput | FeedbackExportInput): string {
   const params = new URLSearchParams();
-  Object.entries(filter).forEach(([key, value]) => {
+  Object.entries(input).forEach(([key, value]) => {
     if (value !== undefined) params.set(key, String(value));
   });
+  return params.toString();
+}
+
+export function useQueryFeedbackList(filter: FeedbackListInput) {
   return useGenericSWR<ResponseType<FeedbackListResult>>(
-    `/api/feedback?${params.toString()}`,
+    `/api/feedback?${toQuery(filter)}`,
+  );
+}
+
+export function useExportFeedback() {
+  return useSWRMutation<void, Error, string, FeedbackExportInput>(
+    "/api/feedback/export",
+    (url: string, { arg }: { arg: FeedbackExportInput }) =>
+      downloadFile(
+        `${url}?${toQuery(arg)}`,
+        `feedback_${arg.from}_${arg.to}.xlsx`,
+      ),
   );
 }
 
@@ -47,6 +64,13 @@ export function useQueryFeedbackReport({ from, to }: FeedbackReportInput) {
 export function useFollowUpFeedback(id: string) {
   return useGenericMutation<FollowUpInput, ResponseType<null>>(
     "PUT",
+    `/api/feedback/${id}`,
+  );
+}
+
+export function useDeleteFeedback(id: string) {
+  return useGenericMutation<Record<string, never>, ResponseType<null>>(
+    "DELETE",
     `/api/feedback/${id}`,
   );
 }

@@ -1,8 +1,12 @@
 "use client";
 
-import { useQueryFeedbackList } from "@/app/hooks/use-query-feedback";
+import {
+  useExportFeedback,
+  useQueryFeedbackList,
+} from "@/app/hooks/use-query-feedback";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { Pagination } from "@/components/pagination";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import {
   Select,
@@ -23,6 +27,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WithLayoutPermissionProps } from "@/hoc/with-layout-permission";
 import {
+  FEEDBACK_EXPORT_MAX,
   FEEDBACK_LOW_RATING,
   FEEDBACK_STATUSES,
   feedbackTagName,
@@ -33,12 +38,14 @@ import { useCurrencyFormat } from "@/hooks/use-currency-format";
 import type { FeedbackEntry } from "@/classes/customer-feedback";
 import { sheetOrderDetail } from "@/components/gui/order/sheet-order-detail";
 import { endOfMonth, format, startOfMonth } from "date-fns";
-import { Phone, Star } from "lucide-react";
+import { Download, Phone, Star } from "lucide-react";
 import moment from "moment-timezone";
 import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
+import { toast } from "sonner";
+import { dialogDeleteFeedback } from "./dialog-delete-feedback";
 import { dialogFollowUp } from "./dialog-follow-up";
 import { FeedbackReports } from "./feedback-reports";
 
@@ -48,7 +55,10 @@ const ALL = "all";
 const DAY = "yyyy-MM-dd";
 const RATINGS = [5, 4, 3, 2, 1];
 
-export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
+export function LayoutFeedback({
+  allowUpdate,
+  allowDelete,
+}: WithLayoutPermissionProps) {
   const t = useTranslations("feedback");
   const locale = useLocale();
   const search = useSearchParams();
@@ -71,6 +81,8 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
     limit: LIMIT,
     offset,
   });
+
+  const { trigger: exportExcel, isMutating: isExporting } = useExportFeedback();
 
   const setParams = useCallback(
     (values: Record<string, string | null>) => {
@@ -100,6 +112,33 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
 
   const onFollowUp = async (feedback: FeedbackEntry) => {
     if (await dialogFollowUp.show({ feedback })) mutate();
+  };
+
+  const onDelete = async (feedback: FeedbackEntry) => {
+    if (!(await dialogDeleteFeedback.show({ feedback }))) return;
+    // The last one on a later page: that page no longer exists.
+    if (rows.length === 1 && offset > 0) setParams({});
+    else mutate();
+  };
+
+  const onExport = async () => {
+    try {
+      await exportExcel({
+        from,
+        to,
+        rating,
+        status,
+        locale: locale === "en" ? "en" : "km",
+      });
+    } catch (error) {
+      const tooMany =
+        error instanceof Error && error.message === "too_many_rows";
+      toast.error(
+        tooMany
+          ? t("export.tooMany", { max: FEEDBACK_EXPORT_MAX })
+          : t("export.failed"),
+      );
+    }
   };
 
   return (
@@ -147,6 +186,16 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
               }))}
               onChange={(v) => setParams({ status: v })}
             />
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto h-8 gap-2 text-xs"
+              onClick={onExport}
+              disabled={isExporting || !result?.total}
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden />
+              {t(isExporting ? "export.working" : "export.action")}
+            </Button>
           </div>
           {isLoading ? (
             <LoadingState label={t("loading")} />
@@ -301,6 +350,7 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
                             key={row.id}
                             row={row}
                             onFollowUp={allowUpdate ? onFollowUp : undefined}
+                            onDelete={allowDelete ? onDelete : undefined}
                           />
                         ))}
                       </TableBody>
@@ -333,9 +383,11 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
 function FeedbackRow({
   row,
   onFollowUp,
+  onDelete,
 }: {
   row: FeedbackEntry;
   onFollowUp?: (row: FeedbackEntry) => void;
+  onDelete?: (row: FeedbackEntry) => void;
 }) {
   const t = useTranslations("feedback");
   const locale = useLocale();
@@ -475,6 +527,15 @@ function FeedbackRow({
               onClick={() => onFollowUp(row)}
             >
               {t("followUp.edit")}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className="text-destructive underline"
+              onClick={() => onDelete(row)}
+            >
+              {t("delete.action")}
             </button>
           )}
         </div>
