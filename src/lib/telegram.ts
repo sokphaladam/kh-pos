@@ -21,7 +21,12 @@ async function callTelegram(method: string, payload: object | FormData) {
             signal: AbortSignal.timeout(10_000),
           }),
     },
-  );
+  ).catch((error) => {
+    // fetch only says "fetch failed"; the network reason is in its cause.
+    const cause = error?.cause;
+    const reason = cause?.code || cause?.message || error?.message || error;
+    throw new Error(`Could not reach Telegram: ${reason}`);
+  });
   const reply = (await res.json().catch(() => null)) as {
     description?: string;
     result?: { message_id: number };

@@ -43,7 +43,8 @@ export const sendTestAlert = withAuthApi<
     // Telegram's own reason, such as "chat not found", tells what to fix.
     return refuse(
       error instanceof Error ? error.message : "Telegram could not be reached",
-      502,
+      // Not 502: Cloudflare replaces that reply with its own error page.
+      422,
     );
   }
   return NextResponse.json({ success: true, result: null });
