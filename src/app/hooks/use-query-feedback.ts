@@ -9,6 +9,7 @@ import useSWRImmutable from "swr/immutable";
 import useSWRMutation from "swr/mutation";
 import type { FeedbackReport } from "@/classes/feedback-report";
 import type { FeedbackReportInput } from "../api/feedback/report/get-report";
+import type { TestAlertInput } from "../api/feedback/test-alert/send-test-alert";
 import { useGenericMutation, useGenericSWR } from "./use-generic";
 
 // The public page uses plain requests: requestDatabase would send a staff login
@@ -47,6 +48,13 @@ export function useFollowUpFeedback(id: string) {
   return useGenericMutation<FollowUpInput, ResponseType<null>>(
     "PUT",
     `/api/feedback/${id}`,
+  );
+}
+
+export function useSendTestAlert() {
+  return useGenericMutation<TestAlertInput, ResponseType<null>>(
+    "POST",
+    "/api/feedback/test-alert",
   );
 }
 

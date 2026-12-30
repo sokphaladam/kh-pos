@@ -1,14 +1,60 @@
 // Shared by the public feedback page, the receipt and the API.
-// Labels live in the "feedback" translation namespace under tags.<code>.
 
-export const FEEDBACK_TAGS = [
-  "service",
-  "price",
-  "quality",
-  "cleanliness",
-  "waiting_time",
-] as const;
-export type FeedbackTag = (typeof FEEDBACK_TAGS)[number];
+/** A topic customers can pick. Feedback stores the id, so names can change. */
+export interface FeedbackTag {
+  id: string;
+  en: string;
+  km: string;
+  /** Hidden from customers; kept so older feedback still shows its name. */
+  removed?: boolean;
+}
+
+/** Used until a branch saves its own list. */
+export const DEFAULT_FEEDBACK_TAGS: FeedbackTag[] = [
+  { id: "service", en: "Service", km: "សេវាកម្ម" },
+  { id: "price", en: "Price", km: "តម្លៃ" },
+  { id: "quality", en: "Quality", km: "គុណភាព" },
+  { id: "cleanliness", en: "Cleanliness", km: "អនាម័យ" },
+  { id: "waiting_time", en: "Waiting time", km: "រយៈពេលរង់ចាំ" },
+];
+
+/** Per-warehouse setting: JSON list of FeedbackTag, empty for the defaults. */
+export const FEEDBACK_TAGS_OPTION = "FEEDBACK_TAGS";
+
+// Together these keep a response's tags within `tag_list`, varchar(255).
+export const FEEDBACK_TAGS_MAX = 15;
+export const FEEDBACK_TAG_ID_MAX = 12;
+
+export const FEEDBACK_TAG_NAME_MAX = 40;
+
+/** Every tag in the setting, removed ones too; the defaults if it is unusable. */
+export function parseFeedbackTags(value?: string | null): FeedbackTag[] {
+  try {
+    const list: unknown = JSON.parse(value || "null");
+    if (!Array.isArray(list)) return DEFAULT_FEEDBACK_TAGS;
+    return list.filter(
+      (tag) =>
+        typeof tag?.id === "string" &&
+        tag.id.length <= FEEDBACK_TAG_ID_MAX &&
+        typeof tag.en === "string" &&
+        typeof tag.km === "string",
+    );
+  } catch {
+    return DEFAULT_FEEDBACK_TAGS;
+  }
+}
+
+/** The tags customers can pick; one without any name is not ready yet. */
+export function activeFeedbackTags(tags: FeedbackTag[]): FeedbackTag[] {
+  return tags
+    .filter((tag) => !tag.removed && (tag.en.trim() || tag.km.trim()))
+    .slice(0, FEEDBACK_TAGS_MAX);
+}
+
+export function feedbackTagName(tag: FeedbackTag, locale: string): string {
+  const [first, second] = locale === "km" ? [tag.km, tag.en] : [tag.en, tag.km];
+  return first.trim() || second.trim() || tag.id;
+}
 
 /** How long after payment (or ordering, while unpaid) a customer can still leave feedback. */
 export const FEEDBACK_DAYS = 7;

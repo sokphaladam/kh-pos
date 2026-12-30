@@ -22,7 +22,11 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WithLayoutPermissionProps } from "@/hoc/with-layout-permission";
-import { FEEDBACK_LOW_RATING, FEEDBACK_STATUSES } from "@/lib/feedback";
+import {
+  FEEDBACK_LOW_RATING,
+  FEEDBACK_STATUSES,
+  feedbackTagName,
+} from "@/lib/feedback";
 import { Formatter } from "@/lib/formatter";
 import { cn } from "@/lib/utils";
 import { useCurrencyFormat } from "@/hooks/use-currency-format";
@@ -31,7 +35,7 @@ import { sheetOrderDetail } from "@/components/gui/order/sheet-order-detail";
 import { endOfMonth, format, startOfMonth } from "date-fns";
 import { Phone, Star } from "lucide-react";
 import moment from "moment-timezone";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
@@ -46,6 +50,7 @@ const RATINGS = [5, 4, 3, 2, 1];
 
 export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
   const t = useTranslations("feedback");
+  const locale = useLocale();
   const search = useSearchParams();
   const pathname = usePathname();
   const { push } = useRouter();
@@ -237,10 +242,10 @@ export function LayoutFeedback({ allowUpdate }: WithLayoutPermissionProps) {
                       ) : (
                         summary.byTag.map((topic) => (
                           <div
-                            key={topic.tag}
+                            key={topic.tag.id}
                             className="flex items-center justify-between gap-3 px-2 py-1 text-xs"
                           >
-                            <span>{t(`tags.${topic.tag}`)}</span>
+                            <span>{feedbackTagName(topic.tag, locale)}</span>
                             <span className="text-muted-foreground tabular-nums">
                               {t("breakdown.mentions", { count: topic.count })}
                               {topic.lowCount > 0 && (
@@ -333,6 +338,7 @@ function FeedbackRow({
   onFollowUp?: (row: FeedbackEntry) => void;
 }) {
   const t = useTranslations("feedback");
+  const locale = useLocale();
   const { formatForDisplay } = useCurrencyFormat();
   const { order } = row;
   const items = order?.items ?? [];
@@ -367,7 +373,7 @@ function FeedbackRow({
         )}
         {row.tags.length > 0 && (
           <p className="text-xs text-muted-foreground">
-            {row.tags.map((tag) => t(`tags.${tag}`)).join(", ")}
+            {row.tags.map((tag) => feedbackTagName(tag, locale)).join(", ")}
           </p>
         )}
         {row.photos.length > 0 && (

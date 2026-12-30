@@ -503,7 +503,7 @@ L-POS is a comprehensive Point of Sale system supporting:
 | order_id     | varchar(50)      | UK  | Rated order (unique with device_id)     |
 | device_id    | varchar(50)      | UK  | Random browser ID, empty on older rows  |
 | rating       | tinyint unsigned |     | 1 to 5                                  |
-| tags         | json             |     | Codes from `src/lib/feedback.ts`        |
+| tags         | json             |     | Tag ids from setting `FEEDBACK_TAGS`    |
 | comment      | varchar(1000)    |     | Optional comment                        |
 | phone        | varchar(20)      |     | Optional, only for calling the customer |
 | photos       | json             |     | Links to up to 3 attached photos        |

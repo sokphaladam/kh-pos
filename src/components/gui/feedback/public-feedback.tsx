@@ -13,14 +13,13 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   FEEDBACK_COMMENT_MAX,
   FEEDBACK_PHOTOS_MAX,
-  FEEDBACK_TAGS,
-  FeedbackTag,
+  feedbackTagName,
 } from "@/lib/feedback";
 import { getDeviceId } from "@/lib/device-identity";
 import { shrinkPhoto } from "@/lib/shrink-photo";
 import { cn } from "@/lib/utils";
 import { Camera, CheckCircle2, Star, X } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { ChangeEvent, FormEvent, useState } from "react";
@@ -40,6 +39,7 @@ const KNOWN_ERRORS = [
 
 export function PublicFeedback() {
   const t = useTranslations("feedback");
+  const locale = useLocale();
   const orderId = useSearchParams().get("order") || "";
   // Kept in state: without browser storage every call returns a new id.
   const [deviceId] = useState(getDeviceId);
@@ -51,7 +51,7 @@ export function PublicFeedback() {
   const { trigger, isMutating } = useSubmitFeedback();
 
   const [rating, setRating] = useState(0);
-  const [tags, setTags] = useState<FeedbackTag[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [phone, setPhone] = useState("");
   /** JPEG data URLs. */
@@ -109,7 +109,7 @@ export function PublicFeedback() {
     setIsAddingPhotos(false);
   };
 
-  const toggleTag = (tag: FeedbackTag) =>
+  const toggleTag = (tag: string) =>
     setTags((current) =>
       current.includes(tag)
         ? current.filter((v) => v !== tag)
@@ -190,29 +190,31 @@ export function PublicFeedback() {
             ))}
           </fieldset>
 
-          <div>
-            <p className="mb-2 text-sm font-medium">{t("public.tags")}</p>
-            <div className="flex flex-wrap gap-2">
-              {FEEDBACK_TAGS.map((tag) => {
-                const selected = tags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleTag(tag)}
-                    className={cn(
-                      "min-h-11 rounded-full border px-4 text-sm",
-                      selected &&
-                        "border-primary bg-primary text-primary-foreground",
-                    )}
-                  >
-                    {t(`tags.${tag}`)}
-                  </button>
-                );
-              })}
+          {form.tags.length > 0 && (
+            <div>
+              <p className="mb-2 text-sm font-medium">{t("public.tags")}</p>
+              <div className="flex flex-wrap gap-2">
+                {form.tags.map((tag) => {
+                  const selected = tags.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleTag(tag.id)}
+                      className={cn(
+                        "min-h-11 rounded-full border px-4 text-sm",
+                        selected &&
+                          "border-primary bg-primary text-primary-foreground",
+                      )}
+                    >
+                      {feedbackTagName(tag, locale)}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="feedback-comment">{t("public.comment")}</Label>

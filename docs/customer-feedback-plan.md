@@ -52,6 +52,16 @@ If the local server in `step-3-local-server-plan.md` is ever built, a receipt co
 - Adds `device_id` and `photos`, and replaces the unique key on `order_id` with one on `order_id` and `device_id`.
 - Adds `tag_list`, a text copy of `tags` kept by the database, and the index `idx_customer_feedback_list`. Together they let the admin list count a period without reading the table.
 
+`20261230090000_add_feedback_tags_setting.ts`
+
+- Adds the setting `FEEDBACK_TAGS` to every branch, empty by default, which means the built-in topics.
+
+## Topics
+
+- Each branch edits its own list in Settings > Feedback Topics, with an English and a Khmer name. The limit is 15.
+- Feedback stores the topic's id, so renaming a topic also changes it on older feedback.
+- A removed topic is only marked `removed` in the setting, because older feedback and the summary still need its name.
+
 ## Performance
 
 Tested on a local MySQL 8.0 with a 128 MB buffer pool, 1 million orders and 1 million responses (600,000 in one branch).
@@ -64,7 +74,7 @@ Tested on a local MySQL 8.0 with a 128 MB buffer pool, 1 million orders and 1 mi
 
 ## API
 
-- `GET /api/public/feedback?order=<id>&device=<id>`: shop name, and whether the form is open
+- `GET /api/public/feedback?order=<id>&device=<id>`: shop name, topics, and whether the form is open
 - `POST /api/public/feedback`: save a response
 - `GET /api/feedback`: admin list and summary for the current branch; needs `read` on the `feedback` permission
 - `PUT /api/feedback/<id>`: status and manager note; needs `update`
@@ -83,7 +93,7 @@ There is no response-rate percentage: customers can rate days after paying, so a
 
 ## Telegram alerts
 
-- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment, number of photos and a link to the admin page. It says when the customer left a phone number, but not the number.
+- Ratings of 1 or 2 stars send a Khmer message to the branch's chat: rating, branch, invoice, topics, comment, number of photos and a link to the admin page. It says when the customer left a phone number, but not the number. Photos and text arrive as one post. The photo files are uploaded to Telegram, not linked. When the text is over Telegram's 1024-character caption limit, or Telegram refuses the post, the text goes first and the photos follow as replies.
 - It is sent after the feedback is saved and the customer has their reply. If Telegram fails, the error goes to the server log and nothing is retried.
 - The bot token is the environment variable `TELEGRAM_BOT_TOKEN`. Don't store it in the `setting` table: the public invoice API returns those settings to anyone with a valid invoice link.
 
@@ -91,7 +101,7 @@ To set it up:
 
 1. Create a bot with @BotFather and set `TELEGRAM_BOT_TOKEN` on the server. With Docker Compose it must also be listed under `environment` in `docker-compose.yml`, then the stack redeployed.
 2. Add the bot to the branch's Telegram group.
-3. Put the group's chat ID in Settings > Feedback Telegram Alert.
+3. Put the group's chat ID in Settings > Feedback Telegram Alert, press **Test send** to check it, then save.
 4. Send a 1-star test rating.
 
 ## Privacy

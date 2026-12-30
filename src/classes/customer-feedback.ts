@@ -1,6 +1,7 @@
 import {
   table_customer_feedback,
   table_customer_order,
+  table_setting,
 } from "@/generated/tables";
 import {
   FEEDBACK_COMMENT_MAX,
@@ -11,10 +12,13 @@ import {
   FEEDBACK_PHOTO_MAX_BYTES,
   FEEDBACK_PHOTOS_MAX,
   FEEDBACK_STATUSES,
-  FEEDBACK_TAGS,
+  FEEDBACK_TAG_ID_MAX,
+  FEEDBACK_TAGS_MAX,
+  FEEDBACK_TAGS_OPTION,
   FeedbackError,
   FeedbackStatus,
   FeedbackTag,
+  parseFeedbackTags,
 } from "@/lib/feedback";
 import { Formatter } from "@/lib/formatter";
 import { generateId } from "@/lib/generate-id";
@@ -29,7 +33,10 @@ export const submitFeedbackSchema = z.object({
   /** Random id kept in the customer's browser. */
   deviceId: z.string().uuid(),
   rating: z.number().int().min(1).max(5),
-  tags: z.array(z.enum(FEEDBACK_TAGS)).max(FEEDBACK_TAGS.length).default([]),
+  tags: z
+    .array(z.string().max(FEEDBACK_TAG_ID_MAX))
+    .max(FEEDBACK_TAGS_MAX)
+    .default([]),
   comment: z.string().trim().max(FEEDBACK_COMMENT_MAX).optional(),
   phone: z.string().trim().max(30).optional(),
   /** JPEG pictures, base64 without the data URL prefix. */
@@ -109,9 +116,10 @@ type OrderCheck =
 export function hasFeedbackPermission(
   user: UserInfo,
   action: "read" | "update",
+  resource: "feedback" | "setting" = "feedback",
 ): boolean {
   if (user.role?.role === "OWNER") return true;
-  const allowed = user.role?.permissions?.feedback;
+  const allowed = user.role?.permissions?.[resource];
   const list = Array.isArray(allowed)
     ? allowed
     : typeof allowed === "string"
@@ -120,13 +128,27 @@ export function hasFeedbackPermission(
   return list.includes(action);
 }
 
+/** All the branch's tags, including removed ones. */
+export async function loadFeedbackTags(
+  db: Knex,
+  warehouseId: string,
+): Promise<FeedbackTag[]> {
+  const setting = await db
+    .table<table_setting>("setting")
+    .where({ option: FEEDBACK_TAGS_OPTION, warehouse: warehouseId })
+    .first("value");
+  return parseFeedbackTags(setting?.value);
+}
+
+/** The branch's tags that a response mentions. */
 export function parseTags(
   tags: table_customer_feedback["tags"],
+  branchTags: FeedbackTag[],
 ): FeedbackTag[] {
   // MySQL returns JSON columns parsed, MariaDB as text.
   const list: unknown = typeof tags === "string" ? JSON.parse(tags) : tags;
   return Array.isArray(list)
-    ? FEEDBACK_TAGS.filter((tag) => list.includes(tag))
+    ? branchTags.filter((tag) => list.includes(tag.id))
     : [];
 }
 
@@ -148,12 +170,16 @@ interface AnswerGroup {
 
 function summarize(
   groups: AnswerGroup[],
+  branchTags: FeedbackTag[],
 ): Omit<FeedbackSummary, "orderCount" | "previousAverage"> {
   const total = (list: AnswerGroup[]) =>
     list.reduce((sum, group) => sum + group.count, 0);
   const isLow = (a: { rating: number }) => a.rating <= FEEDBACK_LOW_RATING;
   const count = total(groups);
-  const tagged = groups.map((g) => ({ ...g, tags: parseTags(g.tag_list) }));
+  const tagged = groups.map((g) => ({
+    ...g,
+    tags: parseTags(g.tag_list, branchTags),
+  }));
   return {
     average: count
       ? groups.reduce((sum, g) => sum + g.rating * g.count, 0) / count
@@ -165,7 +191,7 @@ function summarize(
       rating,
       count: total(groups.filter((g) => g.rating === rating)),
     })),
-    byTag: FEEDBACK_TAGS.map((tag) => {
+    byTag: branchTags.map((tag) => {
       const about = tagged.filter((g) => g.tags.includes(tag));
       return { tag, count: total(about), lowCount: total(about.filter(isLow)) };
     })
@@ -225,6 +251,7 @@ export class CustomerFeedbackService {
     const check = await this.checkOrder(input.orderId, input.deviceId);
     if (!check.ok) return { error: check.error };
 
+    const branchTags = await loadFeedbackTags(this.db, check.warehouseId);
     const id = generateId();
     let photoUrls: string[];
     try {
@@ -240,7 +267,11 @@ export class CustomerFeedbackService {
         order_id: input.orderId,
         device_id: input.deviceId,
         rating: input.rating,
-        tags: JSON.stringify(Array.from(new Set(input.tags))),
+        tags: JSON.stringify(
+          branchTags
+            .filter((tag) => input.tags.includes(tag.id))
+            .map((tag) => tag.id),
+        ),
         comment: input.comment || null,
         phone: input.phone ? Formatter.normalizePhone(input.phone) : null,
         photos: photoUrls.length > 0 ? JSON.stringify(photoUrls) : null,
@@ -297,7 +328,7 @@ export class CustomerFeedbackService {
     if (filter.from) paidOrders.where("paid_at", ">=", `${filter.from} 00:00:00`);
     if (filter.to) paidOrders.where("paid_at", "<=", `${filter.to} 23:59:59`);
 
-    const [rows, totalRow, groups, orderRow, previousAverage] =
+    const [rows, totalRow, groups, orderRow, previousAverage, branchTags] =
       await Promise.all([
         this.loadPage(listed.clone(), filter),
         listed.clone().count({ total: "*" }).first<{ total: number }>(),
@@ -313,6 +344,7 @@ export class CustomerFeedbackService {
           ),
         paidOrders.count({ total: "*" }).first<{ total: number }>(),
         this.previousAverage(inPeriod, filter),
+        loadFeedbackTags(this.db, warehouseId),
       ]);
 
     const [orders, handlers] = await Promise.all([
@@ -323,7 +355,7 @@ export class CustomerFeedbackService {
       id: row.id,
       orderId: row.order_id,
       rating: row.rating,
-      tags: parseTags(row.tags),
+      tags: parseTags(row.tags, branchTags),
       comment: row.comment,
       phone: row.phone,
       photos: parsePhotos(row.photos),
@@ -339,7 +371,7 @@ export class CustomerFeedbackService {
       data,
       total: Number(totalRow?.total ?? 0),
       summary: {
-        ...summarize(groups),
+        ...summarize(groups, branchTags),
         orderCount: Number(orderRow?.total ?? 0),
         previousAverage,
       } satisfies FeedbackSummary,

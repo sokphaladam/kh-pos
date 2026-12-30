@@ -306,6 +306,11 @@ export class WarehouseService {
           option: "FEEDBACK_TELEGRAM_CHAT",
           value: "",
         },
+        {
+          warehouse: warehouseId,
+          option: "FEEDBACK_TAGS",
+          value: "",
+        },
       ];
 
       // default exchange rate for main warehouse

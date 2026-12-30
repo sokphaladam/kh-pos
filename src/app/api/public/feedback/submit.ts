@@ -4,6 +4,7 @@ import {
   submitFeedbackSchema,
 } from "@/classes/customer-feedback";
 import { sendLowRatingAlert } from "@/classes/feedback-alert";
+import { decodePhoto } from "@/classes/feedback-photos";
 import {
   FEEDBACK_LOW_RATING,
   FEEDBACK_REQUEST_MAX_BYTES,
@@ -40,7 +41,10 @@ const saveFeedback = withDatabaseApi<
 
   if (input.data.rating <= FEEDBACK_LOW_RATING) {
     // After the reply, so the customer never waits for Telegram.
-    after(() => sendLowRatingAlert(db, saved.id));
+    const photos = input.data.photos
+      .map(decodePhoto)
+      .filter((photo) => photo !== null);
+    after(() => sendLowRatingAlert(db, saved.id, photos));
   }
   return NextResponse.json({ success: true, result: null });
 });

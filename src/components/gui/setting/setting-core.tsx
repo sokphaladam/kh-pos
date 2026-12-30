@@ -43,6 +43,8 @@ import { AccountingSetting } from "./accounting";
 import { BrandIntegrateSetting } from "./brand-integrate";
 import { InventorySetting } from "./inventory";
 import { BrandSetting } from "./brand";
+import { FeedbackTagsInput } from "./feedback-tags-input";
+import { TelegramChatInput } from "./telegram-chat-input";
 import { Switch } from "@/components/ui/switch";
 
 // ==================== Setting Configuration Registry ====================
@@ -70,7 +72,9 @@ export interface SettingConfig {
     | "accounting"
     | "brand_integration"
     | "inventory"
-    | "brand";
+    | "brand"
+    | "telegram-chat"
+    | "feedback-tags";
   unit?: string;
   placeholder?: string;
 }
@@ -189,12 +193,19 @@ export const SETTING_CONFIGS: Record<string, SettingConfig> = {
       "Print a QR code on bills and receipts so customers can rate their visit",
     type: "toggle",
   },
+  FEEDBACK_TAGS: {
+    icon: <Tag className="h-4 w-4" />,
+    label: "Feedback Topics",
+    description:
+      "Topics customers can pick when they rate their visit. Removed topics stay on older feedback.",
+    type: "feedback-tags",
+  },
   FEEDBACK_TELEGRAM_CHAT: {
     icon: <Send className="h-4 w-4" />,
     label: "Feedback Telegram Alert",
     description:
       "Telegram chat ID that gets a message for 1 and 2 star ratings. Add the bot to the group first. Leave empty to turn alerts off.",
-    type: "text",
+    type: "telegram-chat",
     placeholder: "-1001234567890",
   },
   ACCOUNTING: {
@@ -388,6 +399,23 @@ export const SettingEditorFactory: React.FC<SettingEditorFactoryProps> = ({
         return <InventorySetting value={value} onChange={handleChange} />;
       case "brand":
         return <BrandSetting value={value} onChange={handleChange} />;
+      case "feedback-tags":
+        return (
+          <FeedbackTagsInput
+            value={value}
+            onChange={handleChange}
+            disabled={disabled}
+          />
+        );
+      case "telegram-chat":
+        return (
+          <TelegramChatInput
+            value={value}
+            onChange={handleChange}
+            placeholder={config.placeholder}
+            disabled={disabled}
+          />
+        );
       default:
         return (
           <TextSettingInput

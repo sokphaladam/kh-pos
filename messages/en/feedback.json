@@ -29,13 +29,6 @@
     "description": "Turn on the Feedback QR setting to print the QR code on receipts",
     "filtered": "No feedback matches these filters"
   },
-  "tags": {
-    "service": "Service",
-    "price": "Price",
-    "quality": "Quality",
-    "cleanliness": "Cleanliness",
-    "waiting_time": "Waiting time"
-  },
   "public": {
     "question": "How was your visit?",
     "stars": "{count, plural, one {# star} other {# stars}}",
@@ -119,6 +112,7 @@
     "tooLong": "Too much feedback in this period. Please choose a shorter one."
   },
   "alert": {
+    "test": "Test message: low rating alerts will arrive in this chat",
     "title": "Low rating: {rating}/5 stars",
     "invoice": "Invoice #{no}",
     "hasPhone": "The customer left a phone number",

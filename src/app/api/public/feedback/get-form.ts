@@ -1,6 +1,9 @@
-import { CustomerFeedbackService } from "@/classes/customer-feedback";
+import {
+  CustomerFeedbackService,
+  loadFeedbackTags,
+} from "@/classes/customer-feedback";
 import { table_warehouse } from "@/generated/tables";
-import { FeedbackError } from "@/lib/feedback";
+import { activeFeedbackTags, FeedbackError, FeedbackTag } from "@/lib/feedback";
 import withDatabaseApi from "@/lib/server-functions/with-database-api";
 import { ResponseType } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -9,6 +12,8 @@ export interface FeedbackFormResult {
   shopName: string | null;
   /** Why the form is closed, or null when feedback can be sent. */
   closed: FeedbackError | null;
+  /** What the customer can say the rating is about. */
+  tags: FeedbackTag[];
 }
 
 export const getFeedbackForm = withDatabaseApi<
@@ -32,6 +37,9 @@ export const getFeedbackForm = withDatabaseApi<
     result: {
       shopName: warehouse?.name ?? null,
       closed: check.ok ? null : check.error,
+      tags: check.ok
+        ? activeFeedbackTags(await loadFeedbackTags(db, check.warehouseId))
+        : [],
     },
   });
 });
