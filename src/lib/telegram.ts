@@ -30,8 +30,14 @@ async function callTelegram(method: string, payload: object | FormData) {
   const reply = (await res.json().catch(() => null)) as {
     description?: string;
     result?: { message_id: number };
+    parameters?: { migrate_to_chat_id?: number };
   } | null;
   if (!res.ok) {
+    // A group that becomes a supergroup gets a new ID; the old one stops working.
+    const newChatId = reply?.parameters?.migrate_to_chat_id;
+    if (newChatId) {
+      throw new Error(`This group has a new chat ID. Use ${newChatId} instead`);
+    }
     throw new Error(`Telegram ${res.status}: ${reply?.description ?? ""}`);
   }
   return reply?.result?.message_id;
